@@ -1,0 +1,11 @@
+add_library(dsp_despread STATIC src/despread.cpp src/kernels.cpp)
+dsp_module(despread)
+dsp_avx2_sources(despread src/kernels_avx2.cpp)
+target_link_libraries(dsp_despread PUBLIC dsp::core)
+if(DSP_BUILD_TESTS)
+  dsp_tests(despread tests/test_despread.cpp kernels loops noiseless backends wrap carrier timing
+            regions resume quality arguments control allocation concurrency)
+endif()
+if(DSP_BUILD_BENCH)
+  dsp_bench(despread bench/bench_despread.cpp)
+endif()

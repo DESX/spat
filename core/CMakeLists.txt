@@ -1,0 +1,5 @@
+add_library(dsp_core STATIC src/backend.cpp src/fft.cpp)
+dsp_module(core)
+if(DSP_BUILD_TESTS)
+  dsp_tests(core tests/test_core.cpp view fetch fft backend control)
+endif()

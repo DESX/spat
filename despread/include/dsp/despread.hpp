@@ -1,0 +1,188 @@
+// Despreading and tracking: correlate synchronised samples with known per-symbol
+// sequences while closing a carrier loop and a timing loop.
+//
+//   auto plan = dsp::despread::plan::prepare(config);
+//   auto ws   = plan->make_workspace();
+//   auto r    = plan->run(samples, state, outputs, control, *ws);
+//
+// Plans are immutable and can be shared between threads; a workspace serves one
+// caller at a time. `run` does not allocate.
+#pragma once
+
+#include <complex>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+
+#include "dsp/backend.hpp"
+#include "dsp/status.hpp"
+#include "dsp/views.hpp"
+
+namespace dsp::despread {
+
+enum class modulation {
+    bpsk,  ///< one bit per symbol on the real axis
+    qpsk,  ///< two bits per symbol, real then imaginary, points at (+-1 +-i) / sqrt(2)
+};
+
+/// A run of consecutive symbols handled alike. Regions follow each other in order.
+struct region {
+    enum class kind {
+        /// Content known and part of the sequences: full-range phase detector, no bits.
+        training,
+        data,  ///< Unknown content: decision-directed phase detector, bits produced.
+    };
+    kind what = kind::data;
+    std::size_t symbols = 0;
+};
+
+/// Polarity of soft metrics and the hard bits derived from them.
+enum class polarity {
+    positive_is_zero,
+    positive_is_one,
+};
+
+constexpr std::size_t max_lags = 8;
+
+struct config {
+    // ---- sequences
+    /// sequence_count sequences of chips_per_symbol complex chips, one after the
+    /// other. Symbol k of the run uses sequence k % sequence_count. Copied by prepare.
+    span<const cf32> chips;
+    std::size_t sequence_count = 1;
+    std::size_t chips_per_symbol = 0;
+    std::size_t samples_per_chip = 1;  ///< each chip is held this many samples
+
+    span<const region> regions;  ///< copied by prepare
+    modulation mod = modulation::bpsk;
+
+    // ---- correlation lags, in samples relative to the prompt. Must contain 0.
+    int lags[max_lags] = {0};
+    std::size_t lag_count = 1;
+    /// Lags the timing detector compares. Both must be in the list if the timing loop
+    /// is on. Their distance from the prompt should be the same.
+    int early_lag = 0, late_lag = 0;
+
+    // ---- loops. Bandwidths are one-sided noise bandwidths times the symbol period;
+    // 0 switches the loop off.
+    double carrier_bandwidth = 0.01;  ///< second order, tracks phase and frequency
+    double carrier_damping = 0.7071;
+    double timing_bandwidth = 0;      ///< first order, tracks delay
+
+    /// Normalised early-late difference, -1..1, to delay error in samples.
+    double timing_error_scale = 1;
+    double timing_error_clamp = 1;  ///< limit on the scaled error, samples
+    /// The sample pointer moves by one when the tracked delay has exceeded this many
+    /// samples, with the same sign, for adjust_debounce symbols in a row. More than
+    /// 0.5, or the pointer would oscillate.
+    double adjust_threshold = 0.6;
+    unsigned adjust_debounce = 2;
+
+    // ---- decisions
+    float soft_scale = 1;  ///< soft = soft_scale * polarity * component of the symbol
+    polarity soft_polarity = polarity::positive_is_zero;
+
+    backend simd = backend::automatic;
+    limits limit;
+};
+
+/// Everything carried from one symbol to the next. Feed the final state of one call
+/// into the next to continue; `symbol` selects region and sequence.
+struct state {
+    std::size_t symbol = 0;     ///< next symbol, counted from the start of the regions
+    std::int64_t sample = 0;    ///< its first prompt sample, relative to the view
+    double phase = 0;           ///< carrier phase at that sample, radians
+    double frequency = 0;       ///< radians per sample
+    double delay = 0;           ///< tracked delay not yet applied, samples
+    std::int32_t pending = 0;   ///< signed count of symbols beyond adjust_threshold
+};
+
+struct adjustment {
+    std::uint32_t symbol = 0;  ///< applied after this symbol
+    std::int32_t samples = 0;  ///< +1: a sample was skipped, -1: one was used twice
+};
+
+/// Caller-owned outputs; any may be left empty. Otherwise each must have room for the
+/// whole run, as given by plan::sizes.
+struct outputs {
+    span<cf32> symbols;      ///< despread prompt values, normalised by sequence energy
+    span<cf32> lag_values;   ///< lag_count per symbol, in list order
+    span<float> soft;        ///< one per bit, data regions only
+    span<std::uint8_t> hard; ///< 0 or 1, likewise
+    /// Ring history. If more adjustments occur than fit, the first ones are kept and
+    /// result::adjustments still counts all of them.
+    span<adjustment> adjustments;
+};
+
+struct result {
+    /// ok: all symbols done. insufficient_input: ran out of samples; `final` can be
+    /// continued with more. Other codes: stopped early, also resumable.
+    status code = status::ok;
+    const char* message = "";
+    state final;
+
+    std::size_t symbols = 0;      ///< processed by this call
+    std::size_t bits = 0;
+    std::size_t adjustments = 0;
+
+    // Quality, over the symbols of this call.
+    float amplitude = 0;       ///< mean signal amplitude in the decision direction
+    float noise_variance = 0;  ///< complex, per symbol, about that amplitude
+    float snr_db = 0;          ///< amplitude^2 / noise_variance
+    float phase_lock = 0;      ///< mean cosine of the (data-free) phase error, 1 = locked
+    float phase_error_rms = 0; ///< detector output, radians
+
+    struct statistics {
+        double execute_us = 0;
+        std::size_t samples = 0;  ///< consumed
+        std::size_t workspace_bytes = 0;
+        backend used = backend::automatic;
+    } stats;
+
+    explicit operator bool() const { return code == status::ok; }
+};
+
+struct plan_info {
+    std::size_t symbols = 0, bits = 0;  ///< in all regions
+    std::size_t samples_per_symbol = 0;
+    /// Samples needed beyond the last prompt sample, and before the first.
+    std::size_t lookahead = 0, lookbehind = 0;
+    backend simd = backend::automatic;
+    std::size_t plan_bytes = 0;
+    double prepare_us = 0;
+};
+
+class workspace {
+public:
+    struct data;
+    workspace(std::unique_ptr<data> d);
+    ~workspace();
+    workspace(workspace&&) noexcept;
+    workspace& operator=(workspace&&) noexcept;
+    std::size_t bytes() const;
+
+private:
+    friend class plan;
+    std::unique_ptr<data> data_;
+};
+
+class plan {
+public:
+    static expected<plan> prepare(const config& c);
+    expected<workspace> make_workspace(const limits& limit = {}) const;
+
+    /// Process symbols from `start` to the end of the regions, or until the samples
+    /// run out. `control` is checked before every symbol.
+    result run(ring_view<cf32> samples, const state& start, const outputs& out,
+               const run_control& control, workspace& ws) const;
+    result run(ring_view<cs16> samples, const state& start, const outputs& out,
+               const run_control& control, workspace& ws) const;
+
+    const plan_info& info() const;
+    struct data;
+
+private:
+    std::shared_ptr<const data> data_;
+};
+
+}  // namespace dsp::despread

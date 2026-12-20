@@ -1,0 +1,27 @@
+# Build output
+build*/
+cmake-build-*/
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+compile_commands.json
+Testing/
+*.o
+*.a
+*.so
+*.gcda
+*.gcno
+*.profraw
+*.profdata
+
+# Local output, editor and tool files
+*.log
+bench_*.txt
+.cache/
+.claude/
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+.env

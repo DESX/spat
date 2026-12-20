@@ -1,0 +1,235 @@
+# Design
+
+## Layout
+
+```
+core/       dsp::core      views, status codes, deadlines, backends, aligned memory, SIMD, FFT
+caf/        dsp::caf       time-frequency synchronisation
+despread/   dsp::despread  despreading and tracking
+turbo/      dsp::turbo     iterative decoding
+```
+
+Each directory holds `include/dsp/<name>.hpp` (the whole public interface), `src/`, `tests/`
+and `bench/`. Components depend on `core` and never on each other.
+
+The repository root is the library, rather than a subdirectory per library: the components
+need the same views, deadlines and CPU detection, and a consumer gets one `add_subdirectory`
+with switches instead of several projects that must agree on a shared one.
+
+## Rules all components follow
+
+- **Plan, workspace, call.** `prepare` validates everything, computes every table and returns an
+  immutable plan, or a status and a message. A workspace is the scratch memory of one caller.
+  The processing call is `const`, does not allocate (tested by counting `operator new`) and gives
+  the same output for the same input, whatever the thread count.
+- **Zero copy.** Input is a `ring_view`: two contiguous parts, the second empty if the data does
+  not wrap. Kernels get pointers into the caller's memory. `fetch` gathers into scratch only the
+  one stretch that straddles the wrap.
+- **Errors are values.** `status` says whether the call could do its job; the outcome of the job
+  (no detection, CRC failed) is a separate field. Non-finite input is reported, never decoded.
+- **Deadlines** are polled between units of work: groups of delays, symbols, half iterations.
+  A call returns what it had so far.
+- **Backends** are chosen per plan at run time: `reference`, `simd128` (NEON or SSE2), `avx2`.
+
+What agrees with the reference backend, as tested:
+
+| | exact | tolerance |
+|---|---|---|
+| `int16` correlation sums | yes | |
+| search | detection decision on clear signals | estimates within their reported uncertainty |
+| despreading | status, bits, sample adjustments | soft values within 1e-4 of the amplitude |
+| turbo | status; for blocks that decode also bits and iteration count | one max-log pass 1e-3; one log-MAP pass 0.02 (LLR units, unit-size inputs); final LLRs 5 % |
+
+A block that does not decode is an exception: the iteration is then chaotic, and float and double
+wander apart. Both report failure, but the candidate bits may differ. Likewise, right at the
+detection threshold the search methods disagree on a few percent of captures.
+
+## Synchronisation
+
+**Surface.** For each delay, the product of samples and conjugate reference is summed over short
+blocks, and a small FFT over the block sums gives all frequencies at once. The block is the
+longest power of two that loses at most 0.5 dB at the edge of the frequency window. Block sums
+come from one of
+
+- `direct_*`: multiply-accumulate, one delay at a time. Cheapest for a few delays.
+- `spectral`: FFT correlation partitioned into the same blocks, many delays at once.
+
+`automatic` compares operation counts. It works outwards from the centre of the window, both
+sides in step, and by default stops at the first detection. That order is a policy:
+`peak_policy::strongest` visits everything, and can fill a caller's array with the full surface.
+
+**Decision.** A coarse cell can read low because the peak lies between grid points. So the grid
+only nominates: the gate is lowered by the known worst-case loss, and the accept decision is made
+on the exact correlation at the refined peak. Noise is the median level of the rows visited,
+with the row peak left out and the signal's own sidelobes subtracted. Elevated ridges along
+either axis (impulses, tones) are rejected. A peak outside the window is reported as `widen`.
+
+**Estimates** come with one-sigma uncertainties from the Cramér-Rao bound, including the coupling
+between delay and frequency; measured scatter is 0.97 to 1.15 of the reported value.
+
+**`int16` arithmetic.** The reference is stored as (r, i) and (-i, r), so both output parts are
+plain dot products. It is scaled so that the absolute values in any run of 64 samples sum to at
+most 65535; then no 32-bit accumulator can overflow whatever the samples are, and saturating
+instructions are not needed. Sums widen to 64 bits after each run. Rounding the reference this
+way costs 0.000001 dB (4 bits would cost 0.016 dB).
+
+**Second thread.** Optional. The two sides of the centre go to two cores, in lockstep, so the
+result is the same. It helps only when much of the window has to be visited.
+
+## Despreading and tracking
+
+One pass over the samples of a symbol computes all lags. The rotation times the conjugate
+reference is formed once per sample and shared by the lags. The rotator is a single-precision
+recurrence restarted from a double-precision phase every 64 samples. Direct summation beats an
+FFT by far for the handful of lags that tracking needs, so there is no FFT path.
+
+Carrier: second-order loop on the phase of the prompt value, with a four-quadrant detector in
+training regions and a decision-directed one on data. Timing: first-order loop on the normalised
+early-late difference. Whole-sample moves need the threshold to be exceeded for several symbols
+in a row. The state is a plain struct; a run cut anywhere and continued is identical to an uncut
+one.
+
+`int16` samples are widened one symbol at a time into a buffer in L1 that serves all lags. This
+is the one place samples are converted ahead of the kernel, and it costs 9 to 11 % (see below),
+the upper limit of what converting inside the kernel could win back.
+
+Tracking is a feedback loop from symbol to symbol, so one run is not split over cores. Give
+separate streams to separate workers.
+
+## Turbo decoding
+
+Codes are given by tap masks. A transition is numbered by its register word, which makes the
+predecessors of state s always s/2 and s/2 + S/2; all states of a step are then computed side
+by side with fixed shuffles, for any taps, from 8 states up. Smaller codes use scalar code.
+
+Received metrics can come in any order: a table says what each one is, so puncturing,
+repetition, tails and interleaving are data, not code. Inversion hypotheses flip signs while
+loading. They are ranked by the best path metric of one forward pass each; the remaining ones
+are tried only if the CRC fails.
+
+The log-MAP correction log(1 + exp(-d)) is a degree-7 polynomial on [0, 8], error below 3e-4,
+evaluated pairwise. Evaluating it as one chain (Horner) made the decoder 1.5 times slower, since
+the recursions wait for its latency.
+
+The forward metrics of the whole block are stored: 4 bytes times states times steps, 196 KB for
+6144 bits, which fits the 1 MB L2 but not the 32 KB L1. A windowed recursion would fit L1; it is
+not implemented, and whether it would gain anything on the target is not known.
+
+Not supported: tail-biting termination.
+
+## Compiler flags
+
+The library's own targets are compiled with `-O3 -ffp-contract=fast -fno-math-errno
+-fno-trapping-math`. Consumers inherit none of it. `DSP_TUNE_CPU=cortex-a72` adds `-mcpu`.
+
+The table shows `llvm-mca` estimates of Cortex-A72 cycles for the code GCC 13 generates, per pass
+through the loop. These are **static estimates that assume all data is in L1, not measurements**.
+
+| | correlate `int16` (8 samples) | correlate `float` (2 samples, 4 delays) | FFT butterfly | despread, 3 lags (8 samples) | turbo max-log backward step |
+|---|---|---|---|---|---|
+| library flags | 9.1 | 9.1 | 45.1 | 46.1 | 30.1 |
+| plus `-mcpu=cortex-a72` | 8.1 | 9.1 | 45.1 | 47.1 | 30.1 |
+| plus `-march=armv8-a+simd -mtune=cortex-a72` | 8.1 | 9.1 | 45.1 | 47.1 | 30.1 |
+| `-O3` only | 9.1 | 9.1 | 45.1 | 46.1 | 34.1 |
+| `-mcpu`, contraction off | 8.1 | 22.0 | 54.0 | 69.0 | 48.1 |
+| `-mcpu`, `-ffast-math` | 8.1 | 9.1 | 48.1 | 50.6 | 34.1 |
+| `-mcpu`, library flags and `-fassociative-math` | 8.1 | 9.1 | 48.1 | 50.6 | 30.1 |
+
+- **Fused multiply-add is the flag that matters**, up to 2.4 times. GCC contracts by default; the
+  flag is there because other compilers are more cautious.
+- **`-ffast-math` is out.** It gains nothing, since the kernels spell out their vector reductions,
+  and it breaks the library: 9 of 42 test cases fail with it on x86 (slow ones left out),
+  because the checks for NaN and infinity are optimised away. `-fassociative-math` undoes
+  some fused operations and is no better.
+- **`-mcpu`** makes a small difference, so it is opt-in. It ties the binary to that core type.
+- **Intrinsics or compiler?** The `int16` kernel uses NEON intrinsics (`smlal`, pairwise widening
+  add): the compiler's version of the plain loop is estimated at 1.5 times the cycles. The float
+  kernels, FFT and decoder are written with compiler vector types, the same source for NEON and
+  SSE. AVX2 versions exist where they were cheap to add.
+- **LTO and PGO**, measured on x86: between 12 % faster and 7 % slower, with no consistent pattern
+  and other load on the machine. Hot loops are already whole functions behind one indirect
+  call. LTO is an option, off by default; PGO is left to whoever builds the application.
+- **Alignment and `restrict`.** Tables are aligned to 64 bytes. Samples cannot be, because any
+  delay must be readable in place, so loads are unaligned. Vector code needs no `restrict`.
+- **Prefetching**: none. Every loop reads a few sequential streams, the case hardware prefetchers
+  handle; this has not been checked on the target.
+- **Cache blocking**: a correlation block is at most 512 samples, shared by a group of delays, so
+  samples and tables stay in L1.
+
+By the same estimates, `int16` correlation is **not** faster than `float` on this core: the
+widening multiply has one pipe, the float one two. The `int16` path avoids the conversion and has
+exact sums. `direct_float32` can be selected for `int16` input too; time both on the target.
+
+## Measurements
+
+x86 laptop processor (2 cores, AVX2), GCC 13, one run of the programs in `bench/`, with light
+other load. They compare methods with each other; they do **not** predict the target.
+
+**Search**: 16384-sample reference, 4000-sample window, 1 kHz at 1 MHz, 18 dB, data across the
+wrap. Microseconds to a result:
+
+| method | backend | threads | at centre | 5 % of span away | 25 % away | 48 % away | no signal |
+|---|---|---|---|---|---|---|---|
+| direct_int16 | simd128 | 1 | 714 | 1797 | 6874 | 11724 | 11504 |
+| direct_int16 | simd128 | 2 | 714 | 1343 | 4478 | 7155 | 6738 |
+| direct_int16 | avx2 | 1 | 464 | 978 | 3634 | 5922 | 5669 |
+| direct_int16 | avx2 | 2 | 463 | 848 | 2649 | 3921 | 6104 |
+| direct_float32 | simd128 | 1 | 667 | 1645 | 6371 | 10890 | 10819 |
+| direct_float32 | simd128 | 2 | 680 | 1328 | 4401 | 6954 | 6542 |
+| direct_float32 | avx2 | 1 | 460 | 950 | 3379 | 5498 | 5131 |
+| direct_float32 | avx2 | 2 | 461 | 826 | 2455 | 3610 | 3311 |
+| spectral | simd128 | 1 | 660 | 959 | 2032 | 2989 | 2345 |
+| spectral | simd128 | 2 | 686 | 846 | 2130 | 2959 | 1486 |
+| spectral | avx2 | 1 | 552 | 849 | 1871 | 2761 | 2334 |
+| spectral | avx2 | 2 | 582 | 746 | 1597 | 2042 | 1465 |
+
+With the signal at the centre, `direct_int16` on simd128 spends roughly 170 us on the first group
+of delays, 250 us on refining the peak, 130 us on working out the noise and rejecting ridges, and
+10 % of the total on looking for a higher peak nearby (`guard_samples`).
+
+Kernels, ns per complex multiply-accumulate, data in L1:
+
+| backend | `int16` | `float`, already converted | converted once per 32 delays |
+|---|---|---|---|
+| reference | 0.319 | 1.993 | 1.963 |
+| simd128 | 0.277 | 0.278 | 0.288 |
+| avx2 | 0.142 | 0.118 | 0.127 |
+
+**Despreading**: 64 chips of 4 samples, three lags, both loops on:
+
+| backend | `float`, ns per sample | `int16`, ns per sample |
+|---|---|---|
+| reference | 63.6 | 63.7 |
+| simd128 | 2.19 | 2.44 |
+| avx2 | 1.47 | 1.60 |
+
+**Turbo**: 8 states, rate 1/3, 6144 bits, 8 full iterations:
+
+| | reference, Mbit/s | simd128, Mbit/s |
+|---|---|---|
+| log-MAP | 0.09 | 1.27 |
+| max-log | 0.58 | 4.03 |
+
+The same source built with fused multiply-add for x86 ran log-MAP 1.4 times faster. Failed blocks
+out of 200 (1024 bits, at most 8 iterations):
+
+| Eb/N0 | 0.4 dB | 0.8 dB | 1.2 dB | 1.6 dB |
+|---|---|---|---|---|
+| log-MAP | 35 | 1 | 0 | 0 |
+| max-log | 65 | 1 | 0 | 0 |
+
+## Testing
+
+- Search: against a brute-force double-precision search that shares no code with the library.
+  Same decision, power within 0.1 dB, wrap cases, false-alarm rate.
+- Despreading: kernels against the defining sum; loops against their theoretical noise bandwidth;
+  bit error rate against theory; drift, resume, every split near a symbol boundary.
+- Turbo: the recursions against the sum over all possible inputs of short blocks, to 1e-9; an
+  independent shift-register encoder; published CRC check values.
+- All: allocation counting, deadlines, cancellation, invalid arguments, concurrent callers.
+
+## Not verified
+
+- **Nothing has been timed on ARM hardware.** The NEON code has been run only under emulation, which
+  checks results and says nothing about speed.
+- The choice `automatic` makes between search methods rests on operation counts checked on x86.

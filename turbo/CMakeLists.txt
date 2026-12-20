@@ -1,0 +1,10 @@
+add_library(dsp_turbo STATIC src/crc.cpp src/siso_scalar.cpp src/siso_simd.cpp src/turbo.cpp)
+dsp_module(turbo)
+target_link_libraries(dsp_turbo PUBLIC dsp::core)
+if(DSP_BUILD_TESTS)
+  dsp_tests(turbo tests/test_turbo.cpp crc recursion clean backends layouts wrap error_rate inversion
+            verdicts convergence arguments control allocation concurrency)
+endif()
+if(DSP_BUILD_BENCH)
+  dsp_bench(turbo bench/bench_turbo.cpp)
+endif()
