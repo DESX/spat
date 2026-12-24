@@ -155,7 +155,7 @@ private:
         // has integer values if the surface used the integer loop, float ones otherwise.
         const std::ptrdiff_t center = std::ptrdiff_t(std::lround(q.tau));
         const std::ptrdiff_t lo = s_.seen_lo - center, hi = s_.seen_hi - center;
-        constexpr int rows = 16;
+        constexpr int rows = 8;
         // Delays spread over what was visited, four at a time: each group starts where
         // an even spread of 16 would put it, with one hop between its members (not all
         // in one place, where they could sit on the peak's own main lobe).
@@ -315,6 +315,7 @@ private:
     struct surface {
         double tau0 = 0, freq0 = 0;  // lag index 0 and the frequency in the reference
         int gap = 1;                 // samples between lags
+        int half = interp_half;      // lags each side of index half (the centre)
         std::size_t block = 0, blocks = 0, n = 0;
         double band_mean = 0;        // cycles per sample
         const block_sums* s = nullptr;
@@ -325,9 +326,9 @@ private:
             if (freq != last_freq) collapse(freq), last_freq = freq;
             const double u = (tau - tau0) / gap;
             double c[2 * interp_half + 1];
-            interp_weights(u, c);
+            interp_weights(u, c, half);
             double re = 0, im = 0;
-            for (int j = 0; j < 2 * interp_half + 1; ++j) re += lag[j].real() * c[j], im += lag[j].imag() * c[j];
+            for (int j = 0; j < 2 * half + 1; ++j) re += lag[j].real() * c[j], im += lag[j].imag() * c[j];
             return {re, im};
         }
         double at(double tau, double freq) { return std::norm(value(tau, freq)); }
@@ -338,13 +339,14 @@ private:
             return value(tau, freq) * std::polar(1.0, 2 * pi * turns);
         }
         void collapse(double freq) {
-            constexpr int lags = 2 * interp_half + 1;
+            const int lags = 2 * half + 1;
             const double df = freq - freq0;
             const cd inc = std::polar(1.0, -2 * pi * df * double(block));
             // Four lags per vector (a row has room for 20); the rotation stays in
             // double, the products and sums are float, good to about 1e-6 of the peak.
-            constexpr int vecs = (lags + 3) / 4;
-            detail::f32x4 vr[vecs], vi[vecs];
+            constexpr int most = (2 * interp_half + 1 + 3) / 4;
+            const int vecs = (lags + 3) / 4;
+            detail::f32x4 vr[most], vi[most];
             for (int v = 0; v < vecs; ++v) vr[v] = vi[v] = detail::splat(0);
             cd w = 1;
             for (std::size_t b = 0; b < blocks; ++b) {
@@ -359,11 +361,11 @@ private:
                 }
                 w = cd(w.real() * inc.real() - w.imag() * inc.imag(), w.real() * inc.imag() + w.imag() * inc.real());
             }
-            float re[4 * vecs], im[4 * vecs];
+            float re[4 * most], im[4 * most];
             for (int v = 0; v < vecs; ++v) detail::store4(re + 4 * v, vr[v]), detail::store4(im + 4 * v, vi[v]);
             // Centre the spectrum of the lag sequence before interpolating.
             const double turn = -2 * pi * (freq + band_mean) * gap;
-            for (int j = 0; j < lags; ++j) lag[j] = cd(re[j], im[j]) * std::polar(1.0, turn * (j - interp_half));
+            for (int j = 0; j < lags; ++j) lag[j] = cd(re[j], im[j]) * std::polar(1.0, turn * (j - half));
         }
     };
 
@@ -382,12 +384,13 @@ private:
         s.tau0 = double(delay) + frac;
         s.freq0 = freq;
         s.gap = gap;
+        s.half = t_.interp;
         s.n = pl_.n;
         s.block = round_up((pl_.n + refine_blocks - 1) / refine_blocks, kernel_step);
         s.blocks = (pl_.n + s.block - 1) / s.block;
         s.band_mean = pl_.freq_mean;
         direct_sums(t_.k, x_, retuned(frac, freq), t_.exact_float, s.block,
-                    delay - std::ptrdiff_t(interp_half) * gap, gap, lag_count, w_.fine, w_);
+                    delay - std::ptrdiff_t(s.half) * gap, gap, 2 * s.half + 1, w_.fine, w_);
         s.s = &w_.fine;
         return s;
     }
@@ -441,7 +444,7 @@ private:
             prev_tau = tau, prev_freq = freq, prev_value = centre;
             double best = -1;
             int at = 0;
-            for (int k = -interp_half; k <= interp_half; ++k) {
+            for (int k = -s.half; k <= s.half; ++k) {
                 const double df = ridge_ * k * stride;
                 // Undo the loss across one block at this distance from the centre.
                 const double v = s.at(s.tau0 + k * stride, freq + df) / sinc2(df * double(s.block));

@@ -190,5 +190,34 @@ int main(int argc, char** argv) {
             }
             std::printf("%s%s\n", how == method::automatic ? "  -> " : "", how == method::automatic ? to_string(r.stats.used) : "");
         }
+    // Where `automatic` switches from the direct method to the spectral one, and
+    // whether it switches where the timings cross. No signal: the full window is
+    // scanned, which is what the cost model predicts.
+    std::printf("\nCrossover, no signal, one thread, microseconds\n  %-8s %14s %14s %14s   %s\n", "window",
+                "direct", "spectral", "automatic", "choice, fastest");
+    const method direct_here = plan::prepare(*prepared, [&] {
+                                   plan_config d = pc;
+                                   d.how = method::automatic, d.typical_time_span = 1;
+                                   return d;
+                               }())->info().how;
+    for (double span_k : {20.0, 50.0, 100.0, 200.0, 400.0, 800.0, 1600.0, 3200.0}) {
+        q.time_span = span_k, q.time_center = 100 + span_k / 2;
+        pc.typical_time_span = span_k, pc.threads = 1, pc.simd = backend::automatic;
+        double us[3];
+        method chosen = method::automatic;
+        int k = 0;
+        for (method how : {direct_here, method::spectral, method::automatic}) {
+            pc.how = how;
+            const auto p = plan::prepare(*prepared, pc);
+            auto ws = p->make_workspace();
+            search_result r;
+            us[k++] = time_us([&] { r = p->search(views[4], q, *ws); }, 20);
+            if (how == method::automatic) chosen = r.stats.used;
+        }
+        const bool right = (chosen == method::spectral) == (us[1] < us[0]);
+        std::printf("  %-8.0f %14.0f %14.0f %14.0f   %s, %s%s\n", span_k, us[0], us[1], us[2], to_string(chosen),
+                    us[1] < us[0] ? "spectral" : to_string(direct_here),
+                    right || std::abs(us[1] - us[0]) < 0.1 * us[0] ? "" : "  <- not the fastest");
+    }
     return 0;
 }

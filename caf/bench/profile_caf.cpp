@@ -35,6 +35,7 @@ int main(int argc, char** argv) {
     if (!prepared) return std::printf("%s\n", prepared.message()), 1;
     plan_config pc;
     pc.freq_span_hz = freq_span, pc.typical_time_span = span, pc.threads = 1;
+    pc.fast_refinement = std::getenv("CAF_FAST_REFINEMENT") != nullptr;
     pc.how = !std::strcmp(how, "int16")      ? method::direct_int16
              : !std::strcmp(how, "float32")  ? method::direct_float32
              : !std::strcmp(how, "spectral") ? method::spectral

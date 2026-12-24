@@ -92,6 +92,24 @@ needed for that, all found with the randomised test (see Testing):
 The reported sigmas include 0.01 resolution cells for the numerical search, measured as the
 scatter between methods above 35 dB.
 
+**Refinement cost.** After the changes measured under ARM below, two ways to do less were
+tried on the randomised test (the same 6000 seeds; each search is checked against the truth,
+and scatter is the RMS error over the reported sigma, off sweep ridges), and timed on x86 (best
+of eight runs, narrow and wide windows, with a signal):
+
+| | failed seeds | scatter delay, freq | SNR error, RMS | time |
+|---|---|---|---|---|
+| 16 noise delays, 17 lags (before) | 0 | 0.740, 0.806 | 2.59 dB | 1 |
+| 8 noise delays (default) | 0 | 0.744, 0.817 | 2.50 dB | 0.93 to 0.96 |
+| 8 noise delays, 13 lags (`fast_refinement`) | 6 | 0.787, 0.818 | 2.50 dB | 0.89 to 0.91 |
+| 11 lags | (8 failing checks in the unit tests) | | | |
+
+Eight delays for the self-noise estimate made no difference the test can see (20000 seeds at
+the default: none failed), and are the default. A 13-lag interpolator fails only at high SNR
+(33 to 39 dB): its gain error up to a quarter of the lag rate is 4e-4, against 1.8e-4 with 17
+lags, and moves the delay by two to three reported sigmas. It is the option
+`plan_config::fast_refinement`.
+
 **Sweeps.** Along the ridge of a strongly coupled reference (`flag_ridge`), noise makes local
 maxima a few cells apart, and the correlation falls off linearly rather than quadratically. The
 error along the ridge can then be several reported sigmas: its scatter is about

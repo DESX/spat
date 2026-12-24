@@ -119,6 +119,7 @@ struct plan::data {
     /// the float loop: where the scan does, or where the float loop is the faster one.
     /// Single delays keep the integer loop, which has no four-lane minimum.
     bool exact_float = false;
+    int interp = interp_half;  // refinement interpolator half width
     std::shared_ptr<const reference::data> ref;
     std::vector<double> band_center;      // cycles per sample
     std::vector<ref_table> tables;        // [band * fracs + frac]

@@ -484,6 +484,18 @@ void test_options() {
                 // Two threads must change nothing but the time taken.
                 for (int k = 0; k < 3; ++k) CHECK(same(r, two(captures[i], q)), "%s threads", name(m));
             }
+        // The shorter refinement interpolator: at 20 dB, close to the default.
+        {
+            plan_config fc = config(m, 0, 0.004, 1);
+            fc.fast_refinement = true;
+            searcher fast = make(ref, 1, fc);
+            for (std::size_t i = 0; i < captures.size(); ++i) {
+                const auto a = one(captures[i], request(2000, 4000)), b = fast(captures[i], request(2000, 4000));
+                CHECK(bool(a) && bool(b) && std::abs(a.delay - b.delay) < 0.3 * a.delay_sigma &&
+                          std::abs(a.freq_hz - b.freq_hz) < 0.3 * a.freq_sigma_hz && std::abs(a.snr_db - b.snr_db) < 0.1,
+                      "%s fast refinement: %.4f vs %.4f, snr %.3f vs %.3f", name(m), b.delay, a.delay, b.snr_db, a.snr_db);
+            }
+        }
         // Float input at an unrelated scale gives the same answer.
         const auto a = one(captures[0], request(2000, 4000));
         const auto b = one(dsp::ring_view<cf32>(to_float(captures[0], 1e-6f)), request(2000, 4000));

@@ -43,18 +43,18 @@ double interp_weight(double u) {
     return std::sin(pi * u) / (pi * u) * kaiser(1 - edge * edge);
 }
 
-void interp_weights(double u, double* w) {
+void interp_weights(double u, double* w, int half) {
     const double whole = std::floor(u);
     if (u == whole) {
-        for (int j = -interp_half; j <= interp_half; ++j) w[j + interp_half] = double(j) == u ? 1 : 0;
+        for (int j = -half; j <= half; ++j) w[j + half] = double(j) == u ? 1 : 0;
         return;
     }
     // sin(pi (u - j)) = (-1)^j sin(pi u), with the sign of sin(pi u) taken from whole.
     const double frac = u - whole, s = std::sin(pi * frac) / pi;
     const double base = std::fmod(whole, 2) == 0 ? s : -s;
-    for (int j = -interp_half; j <= interp_half; ++j) {
-        const double v = u - j, edge = v / interp_half;
-        w[j + interp_half] = std::abs(edge) >= 1 ? 0 : ((j & 1) ? -base : base) / v * kaiser(1 - edge * edge);
+    for (int j = -half; j <= half; ++j) {
+        const double v = u - j, edge = v / half;
+        w[j + half] = std::abs(edge) >= 1 ? 0 : ((j & 1) ? -base : base) / v * kaiser(1 - edge * edge);
     }
 }
 

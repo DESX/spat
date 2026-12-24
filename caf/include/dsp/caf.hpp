@@ -83,6 +83,10 @@ struct plan_config {
     backend simd = backend::automatic;
     /// 1, or 2 to search both sides of the centre in parallel. The result is the same.
     int threads = 1;
+    /// Refine with a shorter interpolator (13 lags, not 17): a search with a detection
+    /// is about 5 % faster, and above about 30 dB the delay error can reach two or three
+    /// reported sigmas (DESIGN.md, "Refinement cost").
+    bool fast_refinement = false;
     limits limit;
 };
 

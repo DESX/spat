@@ -104,7 +104,8 @@ bool identical(const search_result& a, const search_result& b) {
            a.snr_db == b.snr_db && a.amplitude == b.amplitude && a.flags == b.flags;
 }
 
-std::size_t near_threshold = 0;
+std::size_t near_threshold = 0, scattered = 0;
+double scatter_t = 0, scatter_f = 0, snr_sum = 0, snr_sq = 0;
 int failures = 0;
 #define EXPECT(cond, ...)                                              \
     do {                                                               \
@@ -136,6 +137,7 @@ void run(unsigned seed, const trial& t, const std::vector<T>& flat, int& bad) {
     for (std::size_t i = 0; i < flat.size(); ++i) ring[(t.start + i) % t.capacity] = flat[i];
     const auto view = dsp::ring_view<T>::from_ring(ring.data(), t.capacity, t.start, flat.size());
     const bool verbose = std::getenv("STRESS_VERBOSE") != nullptr;
+    const bool fast = std::getenv("STRESS_FAST_REFINEMENT") != nullptr;  // plan_config::fast_refinement
     const auto show = [&](const char* name, const search_result& r) {
         if (verbose)
             std::printf("  %-26s %-12s delay %.4f (%.4f) freq %.7f (%.3g) snr %.2f noise %.4g cand %zu hyp %zu\n",
@@ -154,7 +156,7 @@ void run(unsigned seed, const trial& t, const std::vector<T>& flat, int& bad) {
     search_result top;
     {
         plan_config c;
-        c.freq_center_hz = t.fc, c.freq_span_hz = t.fspan;
+        c.freq_center_hz = t.fc, c.freq_span_hz = t.fspan, c.fast_refinement = fast;
         auto p = plan::prepare(*ref, c);
         auto ws = p->make_workspace();
         search_request all = q;
@@ -179,6 +181,7 @@ void run(unsigned seed, const trial& t, const std::vector<T>& flat, int& bad) {
             if (!dsp::available(b) || (m == method::reference && b != backend::reference)) continue;
             plan_config c;
             c.how = m, c.simd = b, c.freq_center_hz = t.fc, c.freq_span_hz = t.fspan;
+            c.fast_refinement = fast;
             auto p = plan::prepare(*ref, c);
             EXPECT(bool(p), "plan %s/%s: %s", to_string(m), dsp::to_string(b), p.message());
             if (!p) continue;
@@ -214,6 +217,12 @@ void run(unsigned seed, const trial& t, const std::vector<T>& flat, int& bad) {
             if (r.state == outcome::no_detection) continue;
             if (near(t, r, t.s.tau, t.s.freq, 6)) {
                 got.push_back(r), who.push_back(name);
+                if (!(r.flags & flag_ridge)) {  // scatter in reported sigmas, off ridges
+                    const double zt = (r.delay - t.s.tau) / r.delay_sigma, zf = (r.freq_hz - t.s.freq) / r.freq_sigma_hz;
+                    scatter_t += zt * zt, scatter_f += zf * zf, ++scattered;
+                    const double e = r.snr_db - t.snr;  // the true SNR, as the generator set it
+                    snr_sum += e, snr_sq += e * e;
+                }
                 continue;
             }
             // A short reference at high SNR has sidelobes above the threshold, and the
@@ -295,5 +304,10 @@ int main(int argc, char** argv) {
     }
     std::printf("%s: %d of %u seeds failed; %zu runs with a false detection within 1 dB of the threshold\n",
                 bad_seeds ? "FAIL" : "ok", bad_seeds, count, near_threshold);
+    // Errors from the truth over the reported sigma, RMS: about 1 if the sigmas are right.
+    if (scattered)
+        std::printf("scatter over %zu detections: delay %.3f, frequency %.3f sigmas rms; snr error %.3f mean %.3f rms dB\n",
+                    scattered, std::sqrt(scatter_t / double(scattered)), std::sqrt(scatter_f / double(scattered)),
+                    snr_sum / double(scattered), std::sqrt(snr_sq / double(scattered)));
     return bad_seeds ? 1 : 0;
 }

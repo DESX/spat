@@ -10,11 +10,13 @@
 
 namespace dsp::caf {
 
-constexpr int interp_half = 8;  // half width of the refinement interpolator, lags
+constexpr int interp_half = 8;       // half width of the refinement interpolator, lags
+constexpr int interp_half_fast = 6;  // the same with plan_config::fast_refinement
 /// Kaiser-windowed sinc. Accurate only for |u| well below interp_half.
 double interp_weight(double u);
-/// All 2 interp_half + 1 weights at once: w[j + interp_half] = interp_weight(u - j).
-void interp_weights(double u, double* w);
+/// All 2 half + 1 weights at once: w[j + half] = interp_weight(u - j), with the window
+/// of half width half (at most interp_half).
+void interp_weights(double u, double* w, int half = interp_half);
 
 struct reference::data {
     std::size_t n = 0;  // integration length
