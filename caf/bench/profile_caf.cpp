@@ -50,5 +50,6 @@ int main(int argc, char** argv) {
     for (int i = 0; i < reps; ++i) r = p->search(dsp::cbuf_view(x), q, *ws), us += r.stats.execute_us;
     std::printf("%s, %d searches, %.0f us each: delay %.3f (true %.3f), SNR %.1f dB\n", to_string(r.stats.used), reps,
                 us / reps, r.delay, s.tau, r.snr_db);
+    std::printf("  %zu delays evaluated, %zu candidates refined\n", r.stats.hypotheses, r.stats.candidates);
     return 0;
 }

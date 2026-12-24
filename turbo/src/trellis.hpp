@@ -58,5 +58,7 @@ template <class R>
 R siso_scalar(const siso_args<R>& a);
 /// Null if there is no SIMD version for this many states.
 siso_fn<float> siso_simd(std::size_t states);
+/// Max-log in 16-bit metrics; null unless 8 states and a 128-bit integer unit.
+siso_fn<float> siso_i16(std::size_t states);
 
 }  // namespace dsp::turbo

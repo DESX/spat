@@ -228,6 +228,79 @@ void test_backends() {
     CHECK(worked > 60, "worked %d, failed %d", worked, failed);
 }
 
+/// 16-bit max-log against float max-log: the same decisions but for rare blocks, close
+/// reliabilities, and nothing changed where it does not apply.
+void test_fixed_point() {
+    std::mt19937 rng(23);
+    int both = 0, differ = 0, only_float = 0, only_fixed = 0;
+    for (unsigned parities : {1u, 2u}) {
+        bench flt(1024, rng);
+        flt.c.algo = algorithm::max_log, flt.c.crc = crc16;
+        flt.c.first.parity_count = flt.c.second.parity_count = parities;
+        flt.c.first.parity[1] = flt.c.second.parity[1] = 0b1111;
+        bench fix = flt;
+        fix.c.fixed_point = true;
+        flt.prepare(), fix.prepare();
+        const double rate = 1.0 / (1 + 2 * parities);
+        for (int i = 0; i < 150; ++i) {
+            const bits block = flt.block(rng);
+            const auto x = transmit(encode(flt.c, block), parities == 1 ? 0.9 : 0.6, rate, rng);
+            const result a = flt.decode(x), b = fix.decode(x);
+            const bool ok_a = a.classification == verdict::accepted, ok_b = b.classification == verdict::accepted;
+            only_float += ok_a && !ok_b, only_fixed += ok_b && !ok_a;
+            if (!ok_a || !ok_b) continue;
+            ++both;
+            CHECK(flt.accepted == fix.accepted, "block %d", i);
+            differ += a.half_iterations != b.half_iterations;
+        }
+        // One iteration: the outputs differ by the quantisation alone. (Over many,
+        // that feeds back like any rounding difference; the decisions above agree.)
+        flt.c.max_iterations = fix.c.max_iterations = 1;
+        flt.c.rule = fix.c.rule = convergence::none;
+        flt.prepare(), fix.prepare();
+        for (int i = 0; i < 20; ++i) {
+            const auto x = transmit(encode(flt.c, flt.block(rng)), 0.9, rate, rng);
+            flt.decode(x), fix.decode(x);
+            double top = 0, worst = 0;
+            for (float r : flt.reliability) top = std::max(top, double(std::abs(r)));
+            for (std::size_t k = 0; k < 1024; ++k)
+                worst = std::max(worst, std::abs(flt.reliability[k] - fix.reliability[k]) / top);
+            CHECK(worst < 0.01, "block %d: reliabilities differ by %.4f of the largest", i, worst);
+        }
+    }
+    std::printf("  fixed point: %d decoded by both (%d in other iteration counts), %d by float only, %d by fixed only\n",
+                both, differ, only_float, only_fixed);
+    CHECK(both > 200 && only_float + only_fixed <= 6 && differ <= 20);
+
+    // A 16-state code has no 16-bit path: identical to float.
+    bench flt(512, rng);
+    flt.c.algo = algorithm::max_log, flt.c.first.memory = flt.c.second.memory = 4;
+    flt.c.first.feedback = flt.c.second.feedback = 0b10011, flt.c.first.parity[0] = flt.c.second.parity[0] = 0b11101;
+    bench fix = flt;
+    fix.c.fixed_point = true;
+    flt.prepare(), fix.prepare();
+    const auto x = transmit(encode(flt.c, flt.block(rng)), 1.5, 1. / 3, rng);
+    flt.decode(x), fix.decode(x);
+    CHECK(flt.reliability == fix.reliability);
+
+    // Hypothesis ranking uses the forward pass alone.
+    bench t(256, rng);
+    t.c.algo = algorithm::max_log, t.c.fixed_point = true, t.c.crc = crc16, t.c.inversion.groups = 1;
+    t.layout = make_layout(t.c);
+    for (slot& v : t.layout) v.group = 0;  // all inverted together
+    t.prepare();
+    for (int trial = 0; trial < 6; ++trial) {
+        const bits block = t.block(rng);
+        auto x = transmit(encode(t.c, block), 2, 1. / 3, rng);
+        if (trial % 2)
+            for (float& v : x) v = -v;
+        const result r = t.decode(x);
+        CHECK(r.classification == verdict::accepted && r.hypothesis == unsigned(trial % 2) && t.accepted == t.payload(block) &&
+                  r.stats.hypotheses_tried == 1,
+              "trial %d", trial);
+    }
+}
+
 void test_layouts() {
     std::mt19937 rng(4);
     const bits even = {1, 0}, odd = {0, 1};
@@ -516,7 +589,7 @@ void test_concurrency() {
 
 int main(int argc, char** argv) {
     return run_cases(argc, argv, {{"crc", test_crc}, {"recursion", test_recursion}, {"clean", test_clean},
-        {"backends", test_backends}, {"layouts", test_layouts}, {"wrap", test_wrap}, {"error_rate", test_error_rate},
+        {"backends", test_backends}, {"fixed_point", test_fixed_point}, {"layouts", test_layouts}, {"wrap", test_wrap}, {"error_rate", test_error_rate},
         {"inversion", test_inversion}, {"verdicts", test_verdicts}, {"convergence", test_convergence},
         {"arguments", test_arguments}, {"control", test_control}, {"allocation", test_allocation},
         {"concurrency", test_concurrency}});

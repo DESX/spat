@@ -115,6 +115,8 @@ trial draw(unsigned seed) {
     c.layout = t.layout;
     c.sign = rng() % 2 ? metric_sign::positive_is_one : metric_sign::positive_is_zero;
     c.algo = rng() % 2 ? algorithm::max_log : algorithm::log_map;
+    // From the seed, not the stream, so every other draw stays as it was.
+    c.fixed_point = c.algo == algorithm::max_log && (seed * 2654435761u >> 13 & 1);
     c.max_iterations = 1 + rng() % 10;
     c.rule = std::array<convergence, 3>{convergence::none, convergence::stable_decisions,
                                         convergence::mean_reliability}[rng() % 3];
@@ -149,7 +151,7 @@ trial draw(unsigned seed) {
                   "%u iterations, rule %d, rate %.2f, Eb/N0 %.1f",
                   c.block_size, t.good ? "good" : "random", c.first.memory, c.second.memory, c.first.parity_count, c.second.parity_count,
                   int(c.ending), c.crc.width, t.layout.size(), punct, c.inversion.groups, t.inverted,
-                  c.algo == algorithm::max_log ? "max-log" : "log-MAP", c.max_iterations, int(c.rule), t.rate, ebn0);
+                  c.algo == algorithm::log_map ? "log-MAP" : c.fixed_point ? "max-log/16" : "max-log", c.max_iterations, int(c.rule), t.rate, ebn0);
     t.what = buf;
     return t;
 }

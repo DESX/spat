@@ -1,8 +1,8 @@
-add_library(dsp_turbo STATIC src/crc.cpp src/siso_scalar.cpp src/siso_simd.cpp src/turbo.cpp)
+add_library(dsp_turbo STATIC src/crc.cpp src/siso_scalar.cpp src/siso_simd.cpp src/siso_i16.cpp src/turbo.cpp)
 dsp_module(turbo)
 target_link_libraries(dsp_turbo PUBLIC dsp::core)
 if(DSP_BUILD_TESTS)
-  dsp_tests(turbo tests/test_turbo.cpp crc recursion clean backends layouts wrap error_rate inversion
+  dsp_tests(turbo tests/test_turbo.cpp crc recursion clean backends fixed_point layouts wrap error_rate inversion
             verdicts convergence arguments control allocation concurrency)
   dsp_stress(turbo tests/stress_turbo.cpp 12)
 endif()

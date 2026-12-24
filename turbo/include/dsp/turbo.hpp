@@ -113,6 +113,10 @@ struct config {
     double metric_scale = 1;
 
     algorithm algo = algorithm::log_map;
+    /// With max_log and 8-state codes on a SIMD backend: path metrics in 16 bits, the
+    /// eight states in one vector. Inputs are scaled per half iteration, so no scale
+    /// needs choosing; see DESIGN.md for speed and error rates. Ignored otherwise.
+    bool fixed_point = false;
     double extrinsic_scale = 0;  ///< 0 = default: 1 for log_map, 0.75 for max_log
     unsigned max_iterations = 8;
     convergence rule = convergence::stable_decisions;
