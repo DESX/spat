@@ -37,7 +37,7 @@ ctest --test-dir build -j2
 | Option | Default | |
 |---|---|---|
 | `DSP_BUILD_CAF`, `DSP_BUILD_DESPREAD`, `DSP_BUILD_TURBO` | on | components |
-| `DSP_BUILD_TESTS`, `DSP_BUILD_BENCH` | on if top level | |
+| `DSP_BUILD_TESTS`, `DSP_BUILD_BENCH`, `DSP_BUILD_EXAMPLES` | on if top level | |
 | `DSP_TUNE_CPU` | empty | `-mcpu` value for this library only, e.g. `cortex-a72` |
 | `DSP_LTO` | off | link-time optimisation |
 | `DSP_FORCE_SCALAR` | off | leave out all SIMD code |
@@ -55,6 +55,10 @@ Consumers inherit include paths and the C++17 requirement, never compiler flags.
 
 All three follow the same steps: prepare a plan, make a workspace, process. `prepare`
 returns an `expected<T>` holding either the object or a status and a message.
+
+Complete programs for each, with synthetic signals and a check of the answer, are in
+[examples/](examples): `find.cpp`, `despread.cpp` (in two calls, as samples arrive) and
+`decode.cpp`. ctest runs them.
 
 ### Find a waveform
 
