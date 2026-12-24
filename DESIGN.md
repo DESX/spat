@@ -175,9 +175,10 @@ channel's symbol SNR:
 | carrier and timing | | -2.0 dB | -4.4 dB |
 | neither (phase offset stays) | -2.0 dB | -2.8 dB | -7.8 dB |
 
-The worst carrier-loop cases are pull-in: a frequency offset met with no estimate keeps the
-phase error near 0.4 rad for the first hundred or so symbols at narrow loop bandwidths.
-`phase_error_rms` shows it.
+What it counts is mostly the starting phase error (the test draws up to 0.2 rad) while the
+loop removes it: with the carrier loop, runs starting within 0.05 rad read 0.25 dB low and
+those 0.1 to 0.2 rad off 1.6 dB low, and runs shorter than the loop's time constant (bandwidth
+times symbols below 1) 3.8 dB low. `phase_error_rms` shows it.
 
 ## Turbo decoding
 
