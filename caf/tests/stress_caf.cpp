@@ -41,6 +41,7 @@ struct trial {
     bool present = false, strong = false;
     double snr = 0;
     double slope = 0;  // a sweep's ridge: frequency change per sample of delay
+    double resolution = 1;  // samples, about 1 / bandwidth
     std::vector<cs16> x;
     std::size_t capacity = 0, start = 0;
     bool as_float = false;
@@ -55,6 +56,7 @@ trial draw(unsigned seed) {
         t.n = pick(rng, {256, 300, 512, 777, 1024, 2048, 3000, 4096, 8192});
         const double sps = uniform(rng, 1.5, 12);
         t.w = shaped_symbols(t.n, sps, seed);
+        t.resolution = sps;
         std::snprintf(buf, sizeof buf, "shaped n=%zu sps=%.2f", t.n, sps);
     } else if (kind == 1) {
         t.n = pick(rng, {128, 256, 400, 512, 1024});
@@ -65,6 +67,7 @@ trial draw(unsigned seed) {
         const double band = uniform(rng, 0.05, 0.8);
         t.w = sweep(t.n, band);
         t.slope = band / double(t.n);
+        t.resolution = 1 / band;
         std::snprintf(buf, sizeof buf, "sweep n=%zu band=%.2f", t.n, band);
     }
     t.what = buf;
@@ -113,13 +116,16 @@ int failures = 0;
         }                                                              \
     } while (0)
 
-/// Whether r is within k reported sigmas of (tau, freq). Along a sweep's ridge noise
-/// makes local maxima (flag_ridge), so there it also allows n / sqrt(snr) samples.
+/// Whether r is within k reported sigmas of (tau, freq), and within a few resolution
+/// cells (a weak sidelobe has a large sigma). Along a sweep's ridge (flag_ridge) the
+/// correlation falls off linearly and noise makes local maxima: the scatter along it
+/// is about n / (2 sqrt(snr)) samples, and four times that is allowed.
 bool near(const trial& t, const search_result& r, double tau, double freq, double k) {
     const double dt = r.delay - tau, df = r.freq_hz - freq;
-    if (t.slope == 0 || !(r.flags & flag_ridge))
-        return std::abs(dt) < k * r.delay_sigma && std::abs(df) < k * r.freq_sigma_hz;
-    const double along = double(t.n) / std::sqrt(std::pow(10.0, t.snr / 10));
+    const bool ridge = t.slope != 0 && (r.flags & flag_ridge);
+    const double along = ridge ? 2 * double(t.n) / std::sqrt(std::pow(10.0, t.snr / 10)) : 0;
+    if (std::abs(dt) > 4 * t.resolution + along) return false;
+    if (!ridge) return std::abs(dt) < k * r.delay_sigma && std::abs(df) < k * r.freq_sigma_hz;
     return std::abs(dt) < k * r.delay_sigma + along &&
            std::abs(df - t.slope * dt) < k * (r.freq_sigma_hz + std::abs(t.slope) * r.delay_sigma);
 }

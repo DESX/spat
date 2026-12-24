@@ -391,6 +391,24 @@ void test_window_edges() {
     s.tau = 500, s.freq = 0;
     const auto x = capture(w, n, s, rng);
     CHECK(bool(point(x, request(500, 0))));
+    // A zero-span window at a fractional delay, with several rows per sample: the
+    // rows of delay 500 hold it, though no integer delay is within a row of it.
+    {
+        const std::size_t nb = 400;
+        const waveform wide = full_band(nb, 7);
+        const auto wide_ref = sample_reference(wide, nb, 9000);
+        scene sb;
+        sb.size = nb + 1000, sb.noise_rms = 1000, sb.amplitude = amplitude_for(wide, nb, 30, sb.noise_rms);
+        sb.tau = 500.5;  // with rows a third of a sample apart, no integer within one row
+        const auto xb = capture(wide, nb, sb, rng);
+        for (method m : fast_methods) {
+            plan_config c = config(m, 0, 20 * fs / double(nb));
+            c.time_oversample = 4;
+            searcher at = make(wide_ref, fs, c);
+            const auto r = at(xb, request(500.5, 0));
+            CHECK(bool(r) && std::abs(r.delay - 500.5) < 0.2, "%s state %d at %.2f", name(m), int(r.state), r.delay);
+        }
+    }
     // Too little data, empty data, a window outside the data.
     CHECK(point(cbuf_view(x.data(), n - 1), request(500, 0)).code == status::insufficient_input);
     CHECK(point(cbuf_view(), request(0, 0)).code == status::insufficient_input);

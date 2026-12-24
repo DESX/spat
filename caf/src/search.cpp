@@ -223,9 +223,18 @@ search_result run(const plan::data& t, grid g, ring_view<T> x, const search_requ
         return ha && (!hb || pa.power >= pb.power) ? &pa : hb ? &pb : nullptr;
     };
     const peak* q = stronger(a.found, a.best, b.found, b.best);
+    const peak* h = stronger(a.hinted, a.hint, b.hinted, b.hint);
     res.state = q ? outcome::detection : outcome::no_detection;
+    // A detection close to a much stronger peak just outside the window is most
+    // likely that peak's sidelobe: point at the peak instead.
+    if (q && h) {
+        const double guard = p.guard_samples >= 0 ? p.guard_samples : 8 * ref.time_res;
+        if (h->power >= 4 * q->power && std::abs(h->tau - q->tau) <= guard &&
+            std::abs(h->freq - q->freq) * double(ref.n) <= 4)
+            q = nullptr;
+    }
     if (!q) {
-        q = stronger(a.hinted, a.hint, b.hinted, b.hint);
+        q = h;
         if (!q) return res;
         res.state = outcome::widen;
     }

@@ -676,7 +676,8 @@ struct schedule {
             const double q = (v - double(origin)) / l.hop;
             return origin + std::ptrdiff_t(up ? std::ceil(q) : std::floor(q)) * l.hop;
         };
-        first = snap(std::max(0.0, p.time_center - half - step), true);
+        // Rows of delay d lie in [d, d + 1): start from the one holding the lower bound.
+        first = snap(std::floor(std::max(0.0, p.time_center - half - step)), true);
         last = snap(std::min(room, p.time_center + half + step), false);
     }
     bool touches(std::ptrdiff_t j) const {

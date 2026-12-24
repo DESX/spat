@@ -66,7 +66,11 @@ sides in step, and by default stops at the first detection. That order is a poli
 only nominates: the gate is lowered by the known worst-case loss, and the accept decision is made
 on the exact correlation at the refined peak. Noise is the median level of the rows visited,
 with the row peak left out and the signal's own sidelobes subtracted. Elevated ridges along
-either axis (impulses, tones) are rejected. A peak outside the window is reported as `widen`.
+either axis (impulses, tones) are rejected. A peak outside the window is reported as `widen`;
+so is a detection inside it that lies within the guard distance and 4 frequency cells of a
+peak at least 6 dB stronger just outside, since it is most likely that peak's sidelobe. A
+candidate near a point already refined is skipped, unless its coarse value is higher than
+what that refinement found (then refinement stopped on a shoulder).
 
 **Estimates** come with one-sigma uncertainties from the Cramér-Rao bound, including the coupling
 between delay and frequency; measured scatter is 0.97 to 1.15 of the reported value.
@@ -90,7 +94,8 @@ scatter between methods above 35 dB.
 
 **Sweeps.** Along the ridge of a strongly coupled reference (`flag_ridge`), noise makes local
 maxima a few cells apart, and the correlation falls off linearly rather than quadratically. The
-error along the ridge can then be several reported sigmas, up to about n / sqrt(SNR) samples;
+error along the ridge can then be several reported sigmas: its scatter is about
+n / (2 sqrt(SNR)) samples, and the randomised test has seen 3.2 times that;
 across the ridge the sigmas hold. Finding the global maximum along the whole ridge would cost
 tens of milliseconds for long sweeps and is not done.
 
@@ -298,7 +303,8 @@ and was not kept.
   false detection without a signal; detection with one, within six sigmas of the truth (along
   a sweep's ridge, see above); a first detection off the truth must be a weaker sidelobe of
   what `strongest` finds; methods agree within two sigmas; repeated and two-thread calls are
-  bit-identical. 13000 seeds: 0 failures. The previous version failed 1338 of them with the
+  bit-identical. 50000 seeds: 1 failure, two methods 2.2 sigmas apart at 39 dB (the
+  numerical search error at very high SNR, see Refinement accuracy). The previous version failed 1338 of them with the
   same checks, one with a crash (an unallocated buffer in the reference method).
 - The reference method measures noise with a strong peak's full frequency sidelobes, which the
   block sums of the fast methods attenuate, so its SNR is not compared.
