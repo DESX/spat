@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: x86 gcc,       os: ubuntu-24.04,     cxx: g++,     flags: "" }
+          - { name: x86 clang,     os: ubuntu-24.04,     cxx: clang++, flags: "" }
+          - { name: x86 scalar,    os: ubuntu-24.04,     cxx: g++,     flags: "-DDSP_FORCE_SCALAR=ON" }
+          - { name: x86 sanitize,  os: ubuntu-24.04,     cxx: g++,     flags: "-DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_FLAGS=-fsanitize=address,undefined\\ -fno-sanitize-recover=all" }
+          - { name: arm64 gcc,     os: ubuntu-24.04-arm, cxx: g++,     flags: "" }
+          - { name: arm64 clang,   os: ubuntu-24.04-arm, cxx: clang++, flags: "" }
+          - { name: arm64 scalar,  os: ubuntu-24.04-arm, cxx: g++,     flags: "-DDSP_FORCE_SCALAR=ON" }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: configure
+        run: cmake -S . -B build -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} ${{ matrix.flags }}
+      - name: build
+        run: cmake --build build -j4
+      - name: test
+        run: ctest --test-dir build --output-on-failure -j2 --timeout 900
+
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    name: bench ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        run: |
+          cmake -S . -B build -DDSP_BUILD_TESTS=OFF
+          cmake --build build -j4
+      - name: run
+        run: |
+          { uname -m; nproc; lscpu | grep -iE 'model name|vendor|flags|^l[123]'; g++ --version | head -1; } | tee bench.txt
+          for b in caf despread turbo; do echo "== $b"; ./build/$b/dsp_${b}_bench; done 2>&1 | tee -a bench.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.os }}
+          path: bench.txt
