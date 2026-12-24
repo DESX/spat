@@ -166,7 +166,7 @@ expected<plan> plan::prepare(const config& c) {
     for (int i = 0; i < 2; ++i) {
         d->simd[i] = siso_simd(d->code[i].states);
         if (c.fixed_point && c.algo == algorithm::max_log && !d->reference)
-            if (const siso_fn<float> f = siso_i16(d->code[i].states)) d->simd[i] = f;
+            if (const siso_fn<float> f = siso_i16(d->code[i])) d->simd[i] = f;
         if (!d->simd[i]) d->simd[i] = siso_scalar<float>;
     }
     plan_info& i = d->info;

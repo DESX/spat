@@ -87,14 +87,14 @@ inline std::int16_t quantise(float v) { return std::int16_t(v + (v < 0 ? -0.5f :
 struct branch_metrics {
     unsigned per = 0;  // values per step
 #if defined(__aarch64__)
-    v16 mask[1 + max_parity][2];  // all ones where the bit is 0
+    // Each step's record holds the 2^per signed sums its words can take (see
+    // `records`); each word picks one with a byte table lookup.
+    uint8x16_t index[2];
     void operator()(const std::int16_t* v, v16& g0, v16& g1) const {
-        const v16 pos = vld1q_dup_s16(v), neg = vnegq_s16(pos);
-        g0 = pick(mask[0][0], pos, neg), g1 = pick(mask[0][1], pos, neg);
-        for (unsigned j = 1; j < per; ++j) {
-            const v16 p = vld1q_dup_s16(v + j), n = vnegq_s16(p);
-            g0 = add(g0, pick(mask[j][0], p, n)), g1 = add(g1, pick(mask[j][1], p, n));
-        }
+        const uint8x16_t table = per == 2 ? vreinterpretq_u8_u64(vld1q_dup_u64(reinterpret_cast<const std::uint64_t*>(v)))
+                                          : vld1q_u8(reinterpret_cast<const std::uint8_t*>(v));
+        g0 = vreinterpretq_s16_u8(vqtbl1q_u8(table, index[0]));
+        g1 = vreinterpretq_s16_u8(vqtbl1q_u8(table, index[1]));
     }
 #else
     // Values two at a time, broadcast as one 32-bit pair; pmaddwd against +-1 pairs
@@ -120,12 +120,15 @@ struct branch_metrics {
             return (j == 0 ? t.input[w] : t.parity[j - 1][w]) > 0;
         };
 #if defined(__aarch64__)
-        for (unsigned j = 0; j < per; ++j)
-            for (int h = 0; h < 2; ++h) {
-                std::int16_t m[8];
-                for (int i = 0; i < 8; ++i) m[i] = bit_is_zero(j, words[8 * h + i]) ? -1 : 0;
-                mask[j][h] = load(m);
+        for (int h = 0; h < 2; ++h) {
+            std::uint8_t m[16];
+            for (int i = 0; i < 8; ++i) {
+                unsigned e = 0;  // bit per - 1 - j set where bit j of the word is 1
+                for (unsigned j = 0; j < per; ++j) e |= unsigned(!bit_is_zero(j, words[8 * h + i])) << (per - 1 - j);
+                m[2 * i] = std::uint8_t(2 * e), m[2 * i + 1] = std::uint8_t(2 * e + 1);
             }
+            index[h] = vld1q_u8(m);
+        }
 #else
         for (int pair = 0; pair < 2; ++pair)
             for (int q = 0; q < 4; ++q) {
@@ -173,21 +176,40 @@ float run(const siso_args<float>& a) {
     std::int16_t* const A = reinterpret_cast<std::int16_t*>(a.alpha);
     std::int16_t* const B = A + (mid + 1) * S;
     std::int16_t* const q = A + (N + 2) * S;
-    const unsigned per = forward.per;
     const float half = 0.5f * scale;
+#if defined(__aarch64__)
+    // Per step, the 2^per sums with every choice of signs (entry e negates value j
+    // where bit per - 1 - j of e is set): 4 or 8 entries, within the 8 a step has.
+    const unsigned per = forward.per, stride = 1u << per;
+    for (std::size_t k = 0; k < N; ++k) {
+        float x[1 + max_parity] = {a.input[k]};
+        for (unsigned j = 0; j < t.parities; ++j) x[1 + j] = a.parity[j][k];
+        std::int16_t v[1 + max_parity];
+        for (unsigned j = 0; j < per; ++j) v[j] = quantise(half * x[j]);
+        for (unsigned e = 0; e < stride; ++e) {
+            int sum = 0;
+            for (unsigned j = 0; j < per; ++j) sum += (e >> (per - 1 - j) & 1) ? -v[j] : v[j];
+            q[stride * k + e] = std::int16_t(sum);
+        }
+    }
+#else
+    const unsigned per = forward.per, stride = per;
     for (std::size_t k = 0; k < N; ++k) q[per * k] = quantise(half * a.input[k]);
     for (unsigned j = 0; j < t.parities; ++j)
         for (std::size_t k = 0; k < N; ++k) q[per * k + 1 + j] = quantise(half * a.parity[j][k]);
     q[per * N] = q[per * N + 1] = 0;
+#endif
+    const std::size_t info = a.info_steps;
+    float* const posterior = a.posterior;
 
     alignas(16) const std::int16_t start[S] = {0,          impossible, impossible, impossible,
                                                impossible, impossible, impossible, impossible};
     v16 alpha = load(start);
-    if (!a.posterior) {
+    if (!posterior) {
         std::int64_t removed = 0;
         for (std::size_t k = 0; k < N; ++k) {
             v16 g0, g1;
-            forward(q + per * k, g0, g1);
+            forward(q + stride * k, g0, g1);
             alpha = max8(add(zip_low(alpha), g0), add(zip_high(alpha), g1));
             if ((k + 1) % normalise_every == 0) {
                 const std::int16_t best = hmax(alpha);
@@ -206,7 +228,7 @@ float run(const siso_args<float>& a) {
     v16 beta = a.terminated ? load(start) : splat(0);
     const auto step_alpha = [&](std::size_t k, v16& w0, v16& w1) {  // w: alpha + branch, by word
         v16 g0, g1;
-        forward(q + per * k, g0, g1);
+        forward(q + stride * k, g0, g1);
         // New state t comes from old states t / 2 (words t) and t / 2 + 4 (words t + 8).
         w0 = add(zip_low(alpha), g0), w1 = add(zip_high(alpha), g1);
         alpha = max8(w0, w1);
@@ -214,7 +236,7 @@ float run(const siso_args<float>& a) {
     };
     const auto step_beta = [&](std::size_t k, v16& even, v16& odd) {  // beta + branch, by old state
         v16 g0, g1;
-        backward(q + per * k, g0, g1);
+        backward(q + stride * k, g0, g1);
         // Words 2 s and 2 s + 1 end in states 2 s mod 8 and 2 s + 1 mod 8.
         even = add(evens(beta), g0), odd = add(odds(beta), g1);
         const v16 before = max8(even, odd);
@@ -233,25 +255,25 @@ float run(const siso_args<float>& a) {
         if (k < N) {
             const v16 after = load(B + (k + 1 - mid) * S);
             step_alpha(k, x0, x1);
-            if (k < a.info_steps) {
+            if (k < info) {
                 const v16 c0 = add(x0, after), c1 = add(x1, after);
                 const v16 z = max8(pick(word_zero0, c0, floor), pick(word_zero1, c1, floor));
                 const v16 o = max8(pick(word_zero0, floor, c0), pick(word_zero1, floor, c1));
                 int zero, one;
                 hmax2(z, o, zero, one);
-                a.posterior[k] = float(zero - one) * to_ratio;
+                posterior[k] = float(zero - one) * to_ratio;
             }
             ++k;
         }
         if (j > 0) {
             --j;
             step_beta(j, y0, y1);
-            if (j < a.info_steps) {
+            if (j < info) {
                 const v16 from = load(A + j * S);
                 const v16 z = add(from, y0), o = add(from, y1);
                 int zero, one;
                 hmax2(pick(even_zero, z, o), pick(even_zero, o, z), zero, one);
-                a.posterior[j] = float(zero - one) * to_ratio;
+                posterior[j] = float(zero - one) * to_ratio;
             }
         }
     }
@@ -260,9 +282,14 @@ float run(const siso_args<float>& a) {
 
 }  // namespace
 
-siso_fn<float> siso_i16(std::size_t states) { return states == 8 ? run : nullptr; }
+siso_fn<float> siso_i16(const trellis& t) {
+#if defined(__aarch64__)
+    if (t.parities > 2) return nullptr;  // 16 sums: more than a step's room and one table
+#endif
+    return t.states == 8 ? run : nullptr;
+}
 #else
-siso_fn<float> siso_i16(std::size_t) { return nullptr; }
+siso_fn<float> siso_i16(const trellis&) { return nullptr; }
 #endif
 
 }  // namespace dsp::turbo
