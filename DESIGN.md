@@ -189,8 +189,11 @@ through the loop. These are **static estimates that assume all data is in L1, no
   samples and tables stay in L1.
 
 By the same estimates, `int16` correlation is **not** faster than `float` on this core: the
-widening multiply has one pipe, the float one two. The `int16` path avoids the conversion and has
-exact sums. `direct_float32` can be selected for `int16` input too; time both on the target.
+widening multiply has one pipe, the float one two. Measured on Neoverse N2 and V3 (below) it is
+1.7 to 1.9 times slower, so on AArch64 `automatic` converts `int16` input once and uses
+`direct_float32`; on x86 the `int16` kernel stays (exact sums, no conversion). Four delays
+sharing each reference load (`dot_i16_x4`) gained 14 % with AVX2 and nothing with NEON, where
+the widening multiplies are the limit.
 
 ## Measurements
 
@@ -250,6 +253,30 @@ out of 200 (1024 bits, at most 8 iterations):
 | log-MAP | 35 | 1 | 0 | 0 |
 | max-log | 65 | 1 | 0 | 0 |
 
+### ARM
+
+The CI runs the same programs on GitHub's arm64 runners, which have been Neoverse N2 and V3
+cores (4 cores, GCC 13, library flags, no `-mcpu`). One run each, on shared machines; the
+benchmark output is kept as a CI artifact.
+
+| | Neoverse N2 | Neoverse V3 |
+|---|---|---|
+| kernel, `int16`, ns per complex MAC | 0.307 | 0.327 |
+| kernel, `float`, converted once per 32 delays | 0.172 | 0.201 |
+| search at centre, `direct_int16` / `direct_float32` / `spectral`, us | 698 / 617 / 682 | 685 / 619 / 655 |
+| search 48 % away, same, us | 11974 / 7050 / 2769 | 12039 / 7996 / 2608 |
+| search, no signal, two threads, `spectral`, us | 1489 | 1366 |
+| despread, 3 lags, `float` / `int16`, ns per sample | 1.88 / 2.21 | 1.86 / – |
+| turbo 6144 bits, 8 iterations, log-MAP / max-log, Mbit/s | 1.38 / 4.18 | 1.45 / 4.33 |
+
+The narrow-window case (40 delays) at centre: `direct_float32` 617 us, `spectral` 680 us,
+`direct_int16` 698 us, and `automatic` takes `direct_float32`. Most of that is fixed cost:
+refinement and the noise estimate, not the scan.
+
+The turbo decoder is limited by vector throughput (two 128-bit pipes here); running the
+forward and backward recursions interleaved, as two independent chains, gained nothing on x86
+and was not kept.
+
 ## Testing
 
 - Search: against a brute-force double-precision search that shares no code with the library.
@@ -292,6 +319,8 @@ out of 200 (1024 bits, at most 8 iterations):
 
 ## Not verified
 
-- **Nothing has been timed on ARM hardware.** The NEON code has been run only under emulation, which
-  checks results and says nothing about speed.
-- The choice `automatic` makes between search methods rests on operation counts checked on x86.
+- **Nothing has been timed on a Cortex-A72 class core**, the tuning target. ARM timings come from
+  Neoverse N2 and V3 (wider, out-of-order cores with larger caches); the `llvm-mca` estimates
+  above are the only figures for the A72.
+- The choice `automatic` makes between search methods rests on operation counts checked on x86
+  and the Neoverse runs, not on the target.
