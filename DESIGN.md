@@ -66,13 +66,13 @@ sides in step, and by default stops at the first detection. That order is a poli
 only nominates: the gate is lowered by the known worst-case loss, and the accept decision is made
 on the exact correlation at the refined peak. Noise is the median level of the rows visited,
 with the row peak left out and the signal's own sidelobes subtracted. More than 20 dB above
-the noise, those sidelobes dominate the rows: the randomised test found them at 1.3 to 16
+the noise (and 6 dB above the threshold), those sidelobes dominate the rows: the randomised test found them at 1.3 to 16
 times the true noise from 21 to 39 dB, more than the subtraction removes, which made the
 reported SNR 1.3 dB low on average and 3 dB low above 36 dB, and the sigmas too wide. There
 the noise is instead the smaller of that and the power left in the samples once the signal is
 taken out, which was within 6 % of the truth at every SNR. The SNR error over the test fell
-from 2.5 to 0.4 dB RMS. Near the threshold the rows decide alone, since taking the smaller of
-two estimates would lower it. Elevated ridges along
+from 2.5 to 0.4 dB RMS. Within 6 dB of the threshold the rows decide alone, since taking the
+smaller of two estimates would bias the decision. Elevated ridges along
 either axis (impulses, tones) are rejected. A peak outside the window is reported as `widen`;
 so is a detection inside it that lies within the guard distance and 4 frequency cells of a
 peak at least 6 dB stronger just outside, since it is most likely that peak's sidelobe. A
@@ -157,6 +157,21 @@ the upper limit of what converting inside the kernel could win back.
 
 Tracking is a feedback loop from symbol to symbol, so one run is not split over cores. Give
 separate streams to separate workers.
+
+**Reported SNR** is amplitude squared over the variance about it, taken over the despread
+symbols of the call, so it measures what the decisions saw, phase and timing errors included,
+not the channel. The randomised test (600 seeds, 244 clean runs) puts it this far below the
+channel's symbol SNR:
+
+| loops | 10 to 20 dB | 20 to 25 dB | 25 to 31 dB |
+|---|---|---|---|
+| carrier | -0.3 dB | -0.8 dB | -1.4 dB |
+| carrier and timing | | -2.0 dB | -4.4 dB |
+| neither (phase offset stays) | -2.0 dB | -2.8 dB | -7.8 dB |
+
+The worst carrier-loop cases are pull-in: a frequency offset met with no estimate keeps the
+phase error near 0.4 rad for the first hundred or so symbols at narrow loop bandwidths.
+`phase_error_rms` shows it.
 
 ## Turbo decoding
 

@@ -128,7 +128,10 @@ struct result {
     // Quality, over the symbols of this call.
     float amplitude = 0;       ///< mean signal amplitude in the decision direction
     float noise_variance = 0;  ///< complex, per symbol, about that amplitude
-    float snr_db = 0;          ///< amplitude^2 / noise_variance
+    /// amplitude^2 / noise_variance: an error-vector ratio of the despread symbols, so
+    /// residual phase and timing error count as noise. While a loop pulls in, or with
+    /// no carrier loop and a phase offset, it reads below the channel's symbol SNR.
+    float snr_db = 0;
     float phase_lock = 0;      ///< mean cosine of the (data-free) phase error, 1 = locked
     float phase_error_rms = 0; ///< detector output, radians
 

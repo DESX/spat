@@ -154,10 +154,12 @@ private:
         // The table of the last surface is that copy, at a frequency within a cell. It
         // has integer values if the surface used the integer loop, float ones otherwise.
         const std::ptrdiff_t center = std::ptrdiff_t(std::lround(q.tau));
-        const std::ptrdiff_t lo = s_.seen_lo - center, hi = s_.seen_hi - center;
+        // Nothing visited yet (seen_lo > seen_hi): measure around the peak alone.
+        const bool visited = s_.seen_lo <= s_.seen_hi;
+        const std::ptrdiff_t lo = visited ? s_.seen_lo - center : 0, hi = visited ? s_.seen_hi - center : 0;
         constexpr int rows = 8;
         // Delays spread over what was visited, four at a time: each group starts where
-        // an even spread of 16 would put it, with one hop between its members (not all
+        // an even spread of `rows` would put it, with one hop between its members (not all
         // in one place, where they could sit on the peak's own main lobe).
         const std::ptrdiff_t hop = std::max<std::ptrdiff_t>(1, std::lround(double(hi - lo) / (rows - 1)));
         const bool grouped = l.block + 3 * std::size_t(hop) + kernel_step <= w_.iscratch.size();
@@ -514,13 +516,13 @@ private:
         const double residual = std::max(q.energy - power, 1e-6 * power) / double(pl_.n);
         if (noise <= 0) {
             q.noise = residual;
-        } else if (power > 100 * residual) {
+        } else if (power > std::max(100.0, 4 * threshold_) * residual) {
             // Far above the threshold the cells hold mostly the signal's own sidelobes,
             // which the estimate below removes only in part (randomised test: cells at
             // 1.3 to 16 times the true noise from 21 to 39 dB, the residual within 6 %).
             // The residual also holds anything else in the samples, so it errs high, not
-            // low. Not near the threshold, where taking the smaller of two estimates
-            // would bias the decision.
+            // low. Not within 6 dB of the threshold, where taking the smaller of two
+            // estimates would bias the decision.
             q.noise = std::min(noise, residual);
         } else {
             q.noise = std::max(noise - power * self_noise(q), std::min(noise, residual));
