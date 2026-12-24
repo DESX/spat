@@ -79,8 +79,12 @@ constexpr float full_scale = 4096;
 /// on top of the spread stay inside int16.
 constexpr std::size_t normalise_every = 4;
 
-/// Round to nearest; |v| is at most 2048 here.
-inline std::int16_t quantise(float v) { return std::int16_t(v + (v < 0 ? -0.5f : 0.5f)); }
+/// Round to nearest, ties to even as the vector conversion does; |v| is at most 2048
+/// here, far inside the range where adding 1.5 * 2^23 rounds exactly.
+inline std::int16_t quantise(float v) {
+    constexpr float shift = 12582912.f;
+    return std::int16_t(int((v + shift) - shift));
+}
 
 /// Branch metrics of sixteen words, in a given order, from one step's scaled inputs
 /// (input, then parities): the sum over the word's output bits of +-value.
@@ -181,7 +185,22 @@ float run(const siso_args<float>& a) {
     // Per step, the 2^per sums with every choice of signs (entry e negates value j
     // where bit per - 1 - j of e is set): 4 or 8 entries, within the 8 a step has.
     const unsigned per = forward.per, stride = 1u << per;
-    for (std::size_t k = 0; k < N; ++k) {
+    std::size_t done = 0;
+    if (per == 2) {  // the common case, eight steps at a time: entries I+P, I-P, P-I, -I-P
+        const float32x4_t h = vdupq_n_f32(half);
+        for (; done + 8 <= N; done += 8) {
+            const auto round8 = [&](const float* x) {
+                return vcombine_s16(vqmovn_s32(vcvtnq_s32_f32(vmulq_f32(vld1q_f32(x), h))),
+                                    vqmovn_s32(vcvtnq_s32_f32(vmulq_f32(vld1q_f32(x + 4), h))));
+            };
+            const int16x8_t i = round8(a.input + done), p = round8(a.parity[0] + done);
+            const int16x8_t sum = vaddq_s16(i, p), diff = vsubq_s16(i, p);
+            int16x8x4_t e;
+            e.val[0] = sum, e.val[1] = diff, e.val[2] = vnegq_s16(diff), e.val[3] = vnegq_s16(sum);
+            vst4q_s16(q + 4 * done, e);
+        }
+    }
+    for (std::size_t k = done; k < N; ++k) {
         float x[1 + max_parity] = {a.input[k]};
         for (unsigned j = 0; j < t.parities; ++j) x[1 + j] = a.parity[j][k];
         std::int16_t v[1 + max_parity];
