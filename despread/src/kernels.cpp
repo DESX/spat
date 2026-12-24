@@ -20,7 +20,10 @@ void correlate_reference(const correlate_args& a) {
     }
 }
 void convert_reference(const cs16* in, std::size_t n, float* out) {
-    for (std::size_t i = 0; i < n; ++i) out[2 * i] = float(in[i].re), out[2 * i + 1] = float(in[i].im);
+    // Element by element over the interleaved pairs: a flat loop vectorises with plain
+    // loads and stores, where one per member gets de-interleaving ones.
+    const std::int16_t* v = reinterpret_cast<const std::int16_t*>(in);
+    for (std::size_t i = 0; i < 2 * n; ++i) out[i] = float(v[i]);
 }
 
 #if !defined(DSP_FORCE_SCALAR)

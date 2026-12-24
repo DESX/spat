@@ -150,10 +150,9 @@ kernels select_kernels(backend b) {
 }
 
 void convert_to_float(const cs16* in, std::size_t n, float* out) {
-    for (std::size_t i = 0; i < n; ++i) {
-        out[2 * i] = float(in[i].re);
-        out[2 * i + 1] = float(in[i].im);
-    }
+    // A flat loop over the interleaved pairs vectorises with plain loads and stores.
+    const std::int16_t* v = reinterpret_cast<const std::int16_t*>(in);
+    for (std::size_t i = 0; i < 2 * n; ++i) out[i] = float(v[i]);
 }
 
 void ref_table::build_i16(const cf32* r, std::size_t n) {
