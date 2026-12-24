@@ -175,8 +175,8 @@ void ref_table::build_i16(const cf32* r, std::size_t n) {
     // Rounding to integers can add at most 1/2 per component; the rest of the margin
     // is for the float arithmetic here.
     const float scale = float(std::min(double(max_run_abs_sum - std::int64_t(accumulate_run) - 8) / worst, 32766.0 / peak));
-    ia.assign(2 * padded, 0);
-    ib.assign(2 * padded, 0);
+    ia.resize(2 * padded), ib.resize(2 * padded);  // every element is written below
+    std::fill(ia.begin() + long(2 * n), ia.end(), std::int16_t(0)), std::fill(ib.begin() + long(2 * n), ib.end(), std::int16_t(0));
     double energy = 0;
     for (std::size_t s = 0; s < n; s += accumulate_run) {
         const std::size_t count = std::min(n - s, accumulate_run);
@@ -201,8 +201,10 @@ void ref_table::build_i16(const cf32* r, std::size_t n) {
 void ref_table::build_f32(const cf32* r, std::size_t n) {
     length = n;
     const std::size_t padded = round_up(n, kernel_step);
-    fa.assign(2 * padded, 0.f);
-    fb.assign(2 * padded, 0.f);
+    // Sized without filling (every element is written below): the tables are large
+    // enough that a separate zero pass costs as much as building them.
+    fa.resize(2 * padded), fb.resize(2 * padded);
+    std::fill(fa.begin() + long(2 * n), fa.end(), 0.f), std::fill(fb.begin() + long(2 * n), fb.end(), 0.f);
     double energy = 0;
     for (std::size_t i = 0; i < n; ++i) {
         fa[2 * i] = r[i].real(), fa[2 * i + 1] = r[i].imag();
