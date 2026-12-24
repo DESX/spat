@@ -156,24 +156,24 @@ private:
         const std::ptrdiff_t center = std::ptrdiff_t(std::lround(q.tau));
         const std::ptrdiff_t lo = s_.seen_lo - center, hi = s_.seen_hi - center;
         constexpr int rows = 16;
-        // Delays spread over what was visited. Over a wide range, evenly spaced and four
-        // at a time (if the scratch holds their span); the grid then covers at least
-        // 88 % of the range. Over a narrow one, one at a time, spread over all of it:
-        // packed together they could all sit on the peak's own main lobe.
-        const std::ptrdiff_t step = (hi - lo) / (rows - 1);
-        const bool grouped = step >= 8 && l.block + 3 * std::size_t(step) + kernel_step <= w_.iscratch.size();
+        // Delays spread over what was visited, four at a time: each group starts where
+        // an even spread of 16 would put it, with one hop between its members (not all
+        // in one place, where they could sit on the peak's own main lobe).
+        const std::ptrdiff_t hop = std::max<std::ptrdiff_t>(1, std::lround(double(hi - lo) / (rows - 1)));
+        const bool grouped = l.block + 3 * std::size_t(hop) + kernel_step <= w_.iscratch.size();
         row_stat stats[rows];
         w_.rows.clear();  // the caller's rows have been copied to w_.todo by now
         const auto measure = [&](const auto& view, bool as_float) {
             for (int k = 0; k < rows; k += 4) {
+                const std::ptrdiff_t start = lo + (hi - lo) * k / (rows - 1);
                 if (grouped) {
-                    direct_sums(t_.k, view, t_.tables[std::size_t(band * l.fracs)], as_float, l.block, lo + step * k,
-                                int(step), 4, w_.fine, w_);
+                    direct_sums(t_.k, view, t_.tables[std::size_t(band * l.fracs)], as_float, l.block, start,
+                                int(hop), 4, w_.fine, w_);
                 } else {
                     w_.fine.stride = block_sums::stride_for(4);
                     for (int c = 0; c < 4; ++c)
                         direct_sums(t_.k, view, t_.tables[std::size_t(band * l.fracs)], as_float, l.block,
-                                    lo + (hi - lo) * (k + c) / (rows - 1), 1, 1, w_.fine, w_, nullptr, c);
+                                    start + hop * c, 1, 1, w_.fine, w_, nullptr, c);
                 }
                 w_.rows.clear();
                 transform_rows(t_, w_.fine, 4, w_, w_.rows);
@@ -341,19 +341,26 @@ private:
             constexpr int lags = 2 * interp_half + 1;
             const double df = freq - freq0;
             const cd inc = std::polar(1.0, -2 * pi * df * double(block));
-            double re[lags] = {}, im[lags] = {};
+            // Four lags per vector (a row has room for 20); the rotation stays in
+            // double, the products and sums are float, good to about 1e-6 of the peak.
+            constexpr int vecs = (lags + 3) / 4;
+            detail::f32x4 vr[vecs], vi[vecs];
+            for (int v = 0; v < vecs; ++v) vr[v] = vi[v] = detail::splat(0);
             cd w = 1;
             for (std::size_t b = 0; b < blocks; ++b) {
                 if (b + 1 == blocks)  // a short last block is centred earlier
                     w *= std::polar(1.0, pi * df * (double(block) - double(n - b * block)));
                 const float *zr = s->re.data() + b * s->stride, *zi = s->im.data() + b * s->stride;
-                const double wr = w.real(), wi = w.imag();
-                for (int j = 0; j < lags; ++j) {
-                    re[j] += double(zr[j]) * wr - double(zi[j]) * wi;
-                    im[j] += double(zr[j]) * wi + double(zi[j]) * wr;
+                const detail::f32x4 wr = detail::splat(float(w.real())), wi = detail::splat(float(w.imag()));
+                for (int v = 0; v < vecs; ++v) {
+                    const detail::f32x4 r = detail::load4(zr + 4 * v), i = detail::load4(zi + 4 * v);
+                    vr[v] += r * wr - i * wi;
+                    vi[v] += r * wi + i * wr;
                 }
-                w = cd(wr * inc.real() - wi * inc.imag(), wr * inc.imag() + wi * inc.real());
+                w = cd(w.real() * inc.real() - w.imag() * inc.imag(), w.real() * inc.imag() + w.imag() * inc.real());
             }
+            float re[4 * vecs], im[4 * vecs];
+            for (int v = 0; v < vecs; ++v) detail::store4(re + 4 * v, vr[v]), detail::store4(im + 4 * v, vi[v]);
             // Centre the spectrum of the lag sequence before interpolating.
             const double turn = -2 * pi * (freq + band_mean) * gap;
             for (int j = 0; j < lags; ++j) lag[j] = cd(re[j], im[j]) * std::polar(1.0, turn * (j - interp_half));

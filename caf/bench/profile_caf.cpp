@@ -1,7 +1,7 @@
 // Repeats one search, for a profiler (gprof, perf) to attribute its time.
-//   dsp_caf_profile [time_span] [repetitions] [method] [signal]
+//   dsp_caf_profile [time_span] [repetitions] [method] [signal] [guard_samples]
 // method: int16, float32, spectral or automatic; signal: 1 (18 dB, near the centre)
-// or 0 (noise only).
+// or 0 (noise only); guard_samples as in search_request (default: automatic).
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -18,6 +18,7 @@ int main(int argc, char** argv) {
     const int reps = argc > 2 ? std::atoi(argv[2]) : 2000;
     const char* how = argc > 3 ? argv[3] : "automatic";
     const bool signal = argc > 4 ? std::atoi(argv[4]) != 0 : true;
+    const double guard = argc > 5 ? std::atof(argv[5]) : -1;
     const waveform w = shaped_symbols(n, 4, 1);
     const std::vector<dsp::cs16> ref = sample_reference(w, n, 9000);
     const double center = 100 + span / 2;
@@ -42,7 +43,7 @@ int main(int argc, char** argv) {
     if (!p) return std::printf("%s\n", p.message()), 1;
     auto ws = p->make_workspace();
     search_request q;
-    q.time_center = center, q.time_span = span;
+    q.time_center = center, q.time_span = span, q.guard_samples = guard;
     search_result r;
     double us = 0;
     for (int i = 0; i < reps; ++i) r = p->search(dsp::cbuf_view(x), q, *ws), us += r.stats.execute_us;
