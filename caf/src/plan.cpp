@@ -127,6 +127,8 @@ expected<plan> plan::prepare(const reference& ref, const plan_config& c) {
     const layout l = d->lay = make_layout(r, c, choose_method(r, c));
     const backend simd = l.how == method::reference ? backend::reference : resolve(c.simd);
     d->k = select_kernels(simd);
+    d->exact_float = l.how == method::direct_float32 ||
+                     (l.how != method::reference && direct_for(simd) == method::direct_float32);
 
     const std::size_t m = 2 * l.block, count = std::size_t(l.bands * l.fracs);
     const bool spectral = l.how == method::spectral;

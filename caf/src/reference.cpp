@@ -11,20 +11,51 @@ namespace {
 constexpr double pi = 3.14159265358979323846;
 using cd = std::complex<double>;
 
-double bessel_i0(double x) {
-    double term = 1, sum = 1;
-    for (int k = 1; k < 24; ++k) term *= (x / (2 * k)) * (x / (2 * k)), sum += term;
-    return sum;
-}
+constexpr double kaiser_beta = 7;
+constexpr int kaiser_terms = 24;
+
+/// I0(beta sqrt(s)) / I0(beta) as a polynomial in s: the power series of I0, with its
+/// coefficients worked out once, so evaluation is a chain of multiply-adds.
+struct kaiser_series {
+    double c[kaiser_terms];
+    kaiser_series() {
+        double term = 1, sum = 1;
+        c[0] = 1;
+        for (int k = 1; k < kaiser_terms; ++k) {
+            term *= (kaiser_beta / (2 * k)) * (kaiser_beta / (2 * k));
+            c[k] = term, sum += term;
+        }
+        for (double& v : c) v /= sum;
+    }
+    double operator()(double s) const {
+        double v = c[kaiser_terms - 1];
+        for (int k = kaiser_terms - 2; k >= 0; --k) v = v * s + c[k];
+        return v;
+    }
+};
+const kaiser_series kaiser;
 }  // namespace
 
 double interp_weight(double u) {
     const double edge = u / interp_half;
     if (std::abs(edge) >= 1) return 0;
     if (u == std::floor(u)) return u == 0 ? 1 : 0;
-    constexpr double beta = 7;
-    static const double scale = bessel_i0(beta);
-    return std::sin(pi * u) / (pi * u) * bessel_i0(beta * std::sqrt(1 - edge * edge)) / scale;
+    return std::sin(pi * u) / (pi * u) * kaiser(1 - edge * edge);
+}
+
+void interp_weights(double u, double* w) {
+    const double whole = std::floor(u);
+    if (u == whole) {
+        for (int j = -interp_half; j <= interp_half; ++j) w[j + interp_half] = double(j) == u ? 1 : 0;
+        return;
+    }
+    // sin(pi (u - j)) = (-1)^j sin(pi u), with the sign of sin(pi u) taken from whole.
+    const double frac = u - whole, s = std::sin(pi * frac) / pi;
+    const double base = std::fmod(whole, 2) == 0 ? s : -s;
+    for (int j = -interp_half; j <= interp_half; ++j) {
+        const double v = u - j, edge = v / interp_half;
+        w[j + interp_half] = std::abs(edge) >= 1 ? 0 : ((j & 1) ? -base : base) / v * kaiser(1 - edge * edge);
+    }
 }
 
 template <class T>

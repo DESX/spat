@@ -13,6 +13,8 @@ namespace dsp::caf {
 constexpr int interp_half = 8;  // half width of the refinement interpolator, lags
 /// Kaiser-windowed sinc. Accurate only for |u| well below interp_half.
 double interp_weight(double u);
+/// All 2 interp_half + 1 weights at once: w[j + interp_half] = interp_weight(u - j).
+void interp_weights(double u, double* w);
 
 struct reference::data {
     std::size_t n = 0;  // integration length

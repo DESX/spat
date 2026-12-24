@@ -147,6 +147,7 @@ private:
                 std::abs(t_.band_center[std::size_t(band)] - q.freq)) band = b;
         // The table of the last surface is that copy, at a frequency within a cell.
         const bool whole = std::is_same_v<T, cs16>;
+        if (whole && t_.exact_float) w_.table.build_i16(w_.toned.data(), pl_.n);  // the surface built float only
         const void* copy = whole ? static_cast<const void*>(w_.table.ia.data()) : w_.table.fa.data();
         const double norm = whole ? w_.table.inorm : w_.table.fnorm, energy = 1 / (norm * norm);
         const ring_view<T> view(static_cast<const T*>(copy), pl_.n);
@@ -294,12 +295,11 @@ private:
         cd value(double tau, double freq) {
             if (freq != last_freq) collapse(freq), last_freq = freq;
             const double u = (tau - tau0) / gap;
-            cd sum = 0;
-            for (int j = -interp_half; j <= interp_half; ++j) {
-                const double c = interp_weight(u - j);
-                if (c != 0) sum += lag[j + interp_half] * c;
-            }
-            return sum;
+            double c[2 * interp_half + 1];
+            interp_weights(u, c);
+            double re = 0, im = 0;
+            for (int j = 0; j < 2 * interp_half + 1; ++j) re += lag[j].real() * c[j], im += lag[j].imag() * c[j];
+            return {re, im};
         }
         double at(double tau, double freq) { return std::norm(value(tau, freq)); }
         /// Value with its phase referred to reference sample 0 of a peak at (tau, freq).
@@ -336,7 +336,7 @@ private:
         const cf32* base = pl_.ref.data();
         if (frac != 0) pl_.delayed(frac, w_.big.data(), w_.shifted.data()), base = w_.shifted.data();
         with_tone(base, pl_.n, freq, w_.toned.data());
-        if (std::is_same_v<T, cs16>) w_.table.build_i16(w_.toned.data(), pl_.n);
+        if (std::is_same_v<T, cs16> && !t_.exact_float) w_.table.build_i16(w_.toned.data(), pl_.n);
         else w_.table.build_f32(w_.toned.data(), pl_.n);
         return w_.table;
     }
@@ -350,7 +350,7 @@ private:
         s.block = round_up((pl_.n + refine_blocks - 1) / refine_blocks, kernel_step);
         s.blocks = (pl_.n + s.block - 1) / s.block;
         s.band_mean = pl_.freq_mean;
-        direct_sums(t_.k, x_, retuned(frac, freq), false, s.block,
+        direct_sums(t_.k, x_, retuned(frac, freq), t_.exact_float, s.block,
                     delay - std::ptrdiff_t(interp_half) * gap, gap, lag_count, w_.fine, w_);
         s.s = &w_.fine;
         return s;
@@ -501,7 +501,8 @@ private:
         // is close enough in frequency not to matter within one block.
         double frac = s.tau0 - std::floor(s.tau0), off = q.freq - s.freq0;
         if (std::abs(off) * double(max_block) > 0.05) retuned(0, q.freq), frac = off = 0;
-        const ref_table& ref = w_.table;
+        if (std::is_same_v<T, cs16> && t_.exact_float) w_.table.build_i16(w_.toned.data(), pl_.n);
+        const ref_table& ref = w_.table;  // one delay at a time: the integer loop is cheaper
         double excess = 0;
         int count = 0;
         for (int side = -1; side <= 1; side += 2)
@@ -543,7 +544,7 @@ private:
         const layout& l = t_.lay;
         for (int b = 0; b < l.bands; ++b)
             for (int f = 0; f < l.fracs; ++f) {
-                direct_sums(t_.k, x_, t_.tables[std::size_t(b * l.fracs + f)], false, l.block, d, l.hop, 4,
+                direct_sums(t_.k, x_, t_.tables[std::size_t(b * l.fracs + f)], t_.exact_float, l.block, d, l.hop, 4,
                             w_.fine, w_);
                 w_.rows.clear();
                 transform_rows(t_, w_.fine, 4, w_, w_.rows);

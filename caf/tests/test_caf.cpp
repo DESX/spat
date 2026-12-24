@@ -8,6 +8,7 @@
 #include "count_allocations.hpp"
 #include "dsp/caf.hpp"
 #include "kernels.hpp"
+#include "reference.hpp"
 #include "support.hpp"
 
 using namespace testing;
@@ -590,6 +591,36 @@ void test_arguments() {
 }
 
 /// The optional surface: every method agrees with the scalar definition cell by cell.
+/// The refinement interpolator against its definition, a Kaiser-windowed sinc with
+/// beta 7 (std::cyl_bessel_i for I0).
+void test_interpolator() {
+    const double beta = 7, i0 = std::cyl_bessel_i(0.0, beta);
+    const auto exact = [&](double u) {
+        const double e = u / interp_half;
+        if (std::abs(e) >= 1) return 0.0;
+        const double sinc = u == 0 ? 1 : std::sin(pi * u) / (pi * u);
+        return sinc * std::cyl_bessel_i(0.0, beta * std::sqrt(1 - e * e)) / i0;
+    };
+    std::mt19937 rng(5);
+    double worst = 0;
+    for (int t = 0; t < 4000; ++t) {
+        const double u = t < 40 ? t / 4.0 - 5 : std::uniform_real_distribution<double>(-12, 12)(rng);
+        double w[2 * interp_half + 1];
+        interp_weights(u, w);
+        for (int j = -interp_half; j <= interp_half; ++j) {
+            worst = std::max(worst, std::abs(w[j + interp_half] - exact(u - j)));
+            CHECK(w[j + interp_half] == interp_weight(u - j) || std::abs(w[j + interp_half] - interp_weight(u - j)) < 1e-13,
+                  "u %.6f j %d", u, j);
+        }
+    }
+    CHECK(worst < 1e-13, "worst %.3g", worst);
+    // Gain at DC: the weights at a half-sample offset sum to one within 2e-3.
+    double w[2 * interp_half + 1], sum = 0;
+    interp_weights(0.5, w);
+    for (double v : w) sum += v;
+    CHECK(std::abs(sum - 1) < 2e-3, "%.6f", sum);
+}
+
 void test_surface() {
     std::mt19937 rng(53);
     for (const waveform_case& c : waveforms()) {
@@ -738,6 +769,6 @@ int main(int argc, char** argv) {
         {"brute_force", test_against_brute_force}, {"sensitivity", test_sensitivity_loss},
         {"detection_rate", test_detection_rate}, {"wrap", test_wrap}, {"false_alarms", test_false_alarms},
         {"window_edges", test_window_edges}, {"ridges", test_ridges}, {"options", test_options},
-        {"uncertainty", test_uncertainty}, {"arguments", test_arguments}, {"surface", test_surface},
+        {"uncertainty", test_uncertainty}, {"arguments", test_arguments}, {"interpolator", test_interpolator}, {"surface", test_surface},
         {"control", test_control}, {"allocation", test_allocation}, {"concurrency", test_concurrency}});
 }

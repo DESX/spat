@@ -115,6 +115,10 @@ struct plan::data {
     layout lay;
     int threads = 1;
     kernels k{};
+    /// Exact sums of many delays for int16 samples (refinement surface, guard rows) use
+    /// the float loop: where the scan does, or where the float loop is the faster one.
+    /// Single delays keep the integer loop, which has no four-lane minimum.
+    bool exact_float = false;
     std::shared_ptr<const reference::data> ref;
     std::vector<double> band_center;      // cycles per sample
     std::vector<ref_table> tables;        // [band * fracs + frac]
