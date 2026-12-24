@@ -46,7 +46,10 @@ inline waveform full_band(std::size_t n, unsigned seed) {
     std::mt19937 rng(seed);
     std::normal_distribution<double> g;
     std::vector<cd> v(n);
-    for (cd& s : v) s = cd(g(rng), g(rng)) * 0.6;
+    for (cd& s : v) {
+        const double re = g(rng);  // apart: argument order is unspecified
+        s = cd(re, g(rng)) * 0.6;
+    }
     return [=](double t) -> cd {
         const double nearest = std::round(t);
         if (std::abs(t - nearest) < 1e-9)
@@ -98,7 +101,8 @@ inline std::vector<dsp::cs16> capture(const waveform& w, std::size_t n, scene& s
     std::vector<dsp::cs16> out(s.size);
     for (std::size_t i = 0; i < s.size; ++i) {
         const double t = double(i) - s.tau;
-        cd v(g(rng), g(rng));
+        const double re = g(rng);  // apart: argument order is unspecified
+        cd v(re, g(rng));
         if (s.amplitude > 0 && t > -8 && t < double(n) + 8)
             v += s.amplitude * w(t) * std::polar(1.0, s.phase + 2 * pi * s.freq * t);
         out[i] = {quantise(v.real()), quantise(v.imag())};

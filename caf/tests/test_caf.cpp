@@ -421,7 +421,8 @@ void test_ridges() {
     std::normal_distribution<double> g(0, 700);
     std::vector<cs16> tone(n + 1000), pulse(n + 1000);
     for (std::size_t i = 0; i < tone.size(); ++i) {
-        const cd v = cd(g(rng), g(rng)) + std::polar(300.0, 2 * pi * 0.0013 * double(i));
+        const double re = g(rng);
+        const cd v = cd(re, g(rng)) + std::polar(300.0, 2 * pi * 0.0013 * double(i));
         tone[i] = {quantise(v.real()), quantise(v.imag())};
         pulse[i] = {quantise(g(rng) / 40), quantise(g(rng) / 40)};
     }

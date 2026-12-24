@@ -174,6 +174,8 @@ through the loop. These are **static estimates that assume all data is in L1, no
   because the checks for NaN and infinity are optimised away. `-fassociative-math` undoes
   some fused operations and is no better.
 - **`-mcpu`** makes a small difference, so it is opt-in. It ties the binary to that core type.
+  Measured on Neoverse N2 with `-mcpu=native`: 1 to 3 % on the search, nothing on despreading
+  or decoding.
 - **Intrinsics or compiler?** The `int16` kernel uses NEON intrinsics (`smlal`, pairwise widening
   add): the compiler's version of the plain loop is estimated at 1.5 times the cycles. The float
   kernels, FFT and decoder are written with compiler vector types, the same source for NEON and
@@ -286,6 +288,10 @@ and was not kept.
 - Turbo: the recursions against the sum over all possible inputs of short blocks, to 1e-9; an
   independent shift-register encoder; published CRC check values.
 - All: allocation counting, deadlines, cancellation, invalid arguments, concurrent callers.
+- Test signals are the same on every architecture: each random draw is its own statement,
+  since C++ leaves the order of function arguments unspecified (GCC orders them differently on
+  x86-64 and AArch64). x86 and ARM runs test the same inputs and should give the same results
+  to rounding. The examples are built and run as tests too.
 - Search, randomised (`dsp_caf_stress first count`; ctest runs 12 seeds): each seed draws a
   waveform (shaped symbols, full band, sweep), length, windows, signal or none at 21 to 40 dB,
   `int16` or `float`, and a wrap position, then runs every method on every backend. Checks: no
@@ -303,7 +309,8 @@ and was not kept.
   and continued on a later view equals one run, bit for bit; repeated runs are identical; no
   bit errors where the channel allows it (at least 14 dB, 20 dB with drift or timing loop, the
   timing loop's lag on a drift, about drift / (4 B), within half the early-late detector's
-  linear range min(d, T - d) and its error clamp). 60000 seeds: 0 failures. The
+  linear range min(d, T - d) and its error clamp, counting the losses no loop removes: the
+  starting phase error without a carrier loop, the fractional start without a timing loop). 60000 seeds: 0 failures. The
   only change needed was the tolerance on soft values, 1e-4 to 2e-4, for a -4 dB channel
   with a wide carrier loop.
 - Turbo, randomised (`dsp_turbo_stress`): block sizes 40 to 1540, two constituent codes of

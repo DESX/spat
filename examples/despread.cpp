@@ -26,7 +26,8 @@ int main() {
     std::vector<dsp::cf32> x(start + symbols * chips_per_symbol * per_chip + 64);
     std::normal_distribution<float> noise(0, 0.5f);  // 4 dB per sample, 28 dB per symbol
     for (std::size_t n = 0; n < x.size(); ++n) {
-        std::complex<double> v(noise(rng), noise(rng));
+        const double re = noise(rng);  // two statements: argument order is unspecified
+        std::complex<double> v(re, noise(rng));
         if (n >= start && n < start + symbols * chips_per_symbol * per_chip) {
             const std::size_t chip = (n - start) / per_chip, sym = chip / chips_per_symbol;
             const double value = sym < training ? 1 : (sent[sym - training] ? -1 : 1);

@@ -27,7 +27,8 @@ int main() {
     const std::size_t count = 8192, read_index = 12000;
     std::normal_distribution<double> noise(0, 700);
     for (std::size_t n = 0; n < count; ++n) {
-        std::complex<double> v(noise(rng), noise(rng));
+        const double re = noise(rng);  // two statements: argument order is unspecified
+        std::complex<double> v(re, noise(rng));
         const double t = double(n) - true_delay;
         if (t >= 0 && t < double(waveform.size())) {
             const dsp::cs16 r = waveform[std::size_t(t)];

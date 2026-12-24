@@ -57,7 +57,10 @@ struct signal {
             const double t = (double(n) - start) / (1 + drift), step = 1 / (1 + drift);
             cd v = (at(t + step) - at(t)) / step * amplitude *
                    std::polar(1.0, phase + frequency * (double(n) - start));
-            if (noise > 0) v += cd(g(rng), g(rng));
+            if (noise > 0) {
+                const double re = g(rng);  // apart: argument order is unspecified
+                v += cd(re, g(rng));
+            }
             x[n] = dsp::cf32(v);
         }
         return x;

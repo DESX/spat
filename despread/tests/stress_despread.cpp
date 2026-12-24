@@ -135,7 +135,14 @@ trial draw(unsigned seed) {
     // Despreading on whole samples loses up to about 3 dB between adjustments at two
     // samples per chip, so a tracked channel needs more margin.
     const double needed = timing || s.drift != 0 ? 20 : 14;
-    t.judge_errors = symbol_snr_db >= needed && (carrier || s.frequency == 0) && (timing || s.drift == 0) && follows &&
+    // Losses no loop removes: without the carrier loop the starting phase error stays
+    // (on QPSK it moves the points towards a decision boundary); without the timing
+    // loop the fractional start offset stays.
+    const double phase_error = std::abs(t.start.phase - s.phase);
+    const double kept = (carrier ? 1 : qpsk ? std::sin(pi / 4 - phase_error) / std::sin(pi / 4) : std::cos(phase_error)) *
+                        (timing ? 1 : 1 - std::abs(s.start - std::round(s.start)) / double(s.per_chip));
+    const double effective_db = symbol_snr_db + 20 * std::log10(kept);
+    t.judge_errors = effective_db >= needed && (carrier || s.frequency == 0) && (timing || s.drift == 0) && follows &&
                      t.regions.front().what == region::kind::training;
     t.as_int = rng() % 2;
     char buf[300];
