@@ -46,7 +46,13 @@ jobs:
         run: |
           { uname -m; nproc; lscpu | grep -iE 'model name|vendor|flags|^l[123]'; g++ --version | head -1; } | tee bench.txt
           for b in caf despread turbo; do echo "== $b"; ./build/$b/dsp_${b}_bench; done 2>&1 | tee -a bench.txt
+      - name: run tuned for this core
+        if: runner.arch == 'ARM64'
+        run: |
+          cmake -S . -B tuned -DDSP_BUILD_TESTS=OFF -DDSP_TUNE_CPU=native
+          cmake --build tuned -j4
+          for b in caf despread turbo; do echo "== $b, -mcpu=native"; ./tuned/$b/dsp_${b}_bench; done 2>&1 | tee bench-tuned.txt
       - uses: actions/upload-artifact@v4
         with:
           name: bench-${{ matrix.os }}
-          path: bench.txt
+          path: bench*.txt
