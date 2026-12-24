@@ -280,6 +280,21 @@ The narrow-window case (40 delays) at centre: `direct_float32` 617 us, `spectral
 `direct_int16` 698 us, and `automatic` takes `direct_float32`. Most of that is fixed cost:
 refinement and the noise estimate, not the scan.
 
+That fixed cost is kernel work, not overhead: profiled on Neoverse N2 (gprof, CI job
+`profile`), the float loop ran at its two-pipe limit, and two thirds of its calls were
+the self-noise estimate measuring its 16 delays one per four-lane call. With four delays
+per call, the surface's frequency collapse in float vectors and the reference tables
+built without a zero pass, Neoverse V3, one thread, before -> after:
+
+| | at centre | 5 % of span away | narrow window, `automatic` |
+|---|---|---|---|
+| `direct_int16` | 677 -> 513 us | 1852 -> 1686 us | |
+| `direct_float32` | 599 -> 438 us | 1320 -> 1156 us | 600 -> 438 us |
+| `spectral` | 646 -> 484 us | 909 -> 744 us | |
+
+Searches without a signal do not refine and are unchanged. x86 (AVX2) does the same work
+about three times faster per multiply-accumulate, which is the remaining gap.
+
 The turbo decoder is limited by vector throughput (two 128-bit pipes here); running the
 forward and backward recursions interleaved, as two independent chains, gained nothing on x86
 and was not kept.
