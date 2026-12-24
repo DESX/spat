@@ -105,7 +105,7 @@ bool identical(const search_result& a, const search_result& b) {
 }
 
 std::size_t near_threshold = 0, scattered = 0;
-double scatter_t = 0, scatter_f = 0, snr_sum = 0, snr_sq = 0;
+double scatter_t = 0, scatter_f = 0, snr_sum = 0, snr_sq = 0, snr_worst = 0;
 int failures = 0;
 #define EXPECT(cond, ...)                                              \
     do {                                                               \
@@ -221,7 +221,7 @@ void run(unsigned seed, const trial& t, const std::vector<T>& flat, int& bad) {
                     const double zt = (r.delay - t.s.tau) / r.delay_sigma, zf = (r.freq_hz - t.s.freq) / r.freq_sigma_hz;
                     scatter_t += zt * zt, scatter_f += zf * zf, ++scattered;
                     const double e = r.snr_db - t.snr;  // the true SNR, as the generator set it
-                    snr_sum += e, snr_sq += e * e;
+                    snr_sum += e, snr_sq += e * e, snr_worst = std::max(snr_worst, std::abs(e));
                 }
                 continue;
             }
@@ -306,8 +306,8 @@ int main(int argc, char** argv) {
                 bad_seeds ? "FAIL" : "ok", bad_seeds, count, near_threshold);
     // Errors from the truth over the reported sigma, RMS: about 1 if the sigmas are right.
     if (scattered)
-        std::printf("scatter over %zu detections: delay %.3f, frequency %.3f sigmas rms; snr error %.3f mean %.3f rms dB\n",
+        std::printf("scatter over %zu detections: delay %.3f, frequency %.3f sigmas rms; snr error %.3f mean %.3f rms %.2f worst dB\n",
                     scattered, std::sqrt(scatter_t / double(scattered)), std::sqrt(scatter_f / double(scattered)),
-                    snr_sum / double(scattered), std::sqrt(snr_sq / double(scattered)));
+                    snr_sum / double(scattered), std::sqrt(snr_sq / double(scattered)), snr_worst);
     return bad_seeds ? 1 : 0;
 }

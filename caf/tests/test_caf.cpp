@@ -227,9 +227,8 @@ void test_against_brute_force() {
                       c.label, who, (r.delay - s.tau) / r.delay_sigma);
                 CHECK(std::abs(r.freq_hz - s.freq) < 4.5 * r.freq_sigma_hz, "%s %s off truth by %.2f sigma",
                       c.label, who, (r.freq_hz - s.freq) / r.freq_sigma_hz);
-                if (snr < 30)  // above that, reference sidelobes dominate the floor
-                    CHECK(std::abs(r.snr_db - brute_snr) < c.snr_tol, "%s %s snr %.2f vs %.2f", c.label, who,
-                          r.snr_db, brute_snr);
+                CHECK(std::abs(r.snr_db - brute_snr) < c.snr_tol, "%s %s snr %.2f vs %.2f", c.label, who, r.snr_db,
+                      brute_snr);
             }
         }
     }

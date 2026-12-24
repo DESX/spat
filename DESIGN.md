@@ -65,7 +65,14 @@ sides in step, and by default stops at the first detection. That order is a poli
 **Decision.** A coarse cell can read low because the peak lies between grid points. So the grid
 only nominates: the gate is lowered by the known worst-case loss, and the accept decision is made
 on the exact correlation at the refined peak. Noise is the median level of the rows visited,
-with the row peak left out and the signal's own sidelobes subtracted. Elevated ridges along
+with the row peak left out and the signal's own sidelobes subtracted. More than 20 dB above
+the noise, those sidelobes dominate the rows: the randomised test found them at 1.3 to 16
+times the true noise from 21 to 39 dB, more than the subtraction removes, which made the
+reported SNR 1.3 dB low on average and 3 dB low above 36 dB, and the sigmas too wide. There
+the noise is instead the smaller of that and the power left in the samples once the signal is
+taken out, which was within 6 % of the truth at every SNR. The SNR error over the test fell
+from 2.5 to 0.4 dB RMS. Near the threshold the rows decide alone, since taking the smaller of
+two estimates would lower it. Elevated ridges along
 either axis (impulses, tones) are rejected. A peak outside the window is reported as `widen`;
 so is a detection inside it that lies within the guard distance and 4 frequency cells of a
 peak at least 6 dB stronger just outside, since it is most likely that peak's sidelobe. A
@@ -97,7 +104,7 @@ tried on the randomised test (the same 6000 seeds; each search is checked agains
 and scatter is the RMS error over the reported sigma, off sweep ridges), and timed on x86 (best
 of eight runs, narrow and wide windows, with a signal):
 
-| | failed seeds | scatter delay, freq | SNR error, RMS | time |
+| | failed seeds | scatter delay, freq | SNR error, RMS (earlier noise estimate) | time |
 |---|---|---|---|---|
 | 16 noise delays, 17 lags (before) | 0 | 0.740, 0.806 | 2.59 dB | 1 |
 | 8 noise delays (default) | 0 | 0.744, 0.817 | 2.50 dB | 0.93 to 0.96 |
