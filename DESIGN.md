@@ -58,7 +58,13 @@ come from one of
 - `direct_*`: multiply-accumulate, one delay at a time. Cheapest for a few delays.
 - `spectral`: FFT correlation partitioned into the same blocks, many delays at once.
 
-`automatic` compares operation counts. It works outwards from the centre of the window, both
+`automatic` compares operation counts. The bench's crossover table (no signal, windows of
+20 to 3200 delays) has it pick the faster method at every size on AMD EPYC 9V74 and Neoverse
+N2; the switch to `spectral` falls between 50 and 100 delays on both. On an efficiency core
+of a hybrid Intel part `spectral` was already 25 % faster at 20 delays: the crossover moves
+with the core, and a caller pinned to one kind can set `how`.
+
+It works outwards from the centre of the window, both
 sides in step, and by default stops at the first detection. That order is a policy:
 `peak_policy::strongest` visits everything, and can fill a caller's array with the full surface.
 
