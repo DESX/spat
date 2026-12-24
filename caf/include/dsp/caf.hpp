@@ -152,6 +152,10 @@ enum : unsigned {
     flag_window_clipped = 1,   ///< samples did not cover the whole delay window
     flag_noise_from_total = 2, ///< too few cells; noise taken from total power instead
     flag_ambiguous = 4,        ///< another delay came within 3 dB of the peak
+    /// The reference couples delay and frequency strongly (a sweep, say): along that
+    /// ridge, noise makes local maxima, and the error can be several times the
+    /// reported sigmas. Across the ridge they hold.
+    flag_ridge = 8,
 };
 
 struct search_result {

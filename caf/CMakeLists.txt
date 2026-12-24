@@ -6,6 +6,7 @@ if(DSP_BUILD_TESTS)
   dsp_tests(caf tests/test_caf.cpp int_kernel float_kernel brute_force sensitivity detection_rate
             wrap false_alarms window_edges ridges options uncertainty arguments surface control
             allocation concurrency)
+  dsp_stress(caf tests/stress_caf.cpp 12)
 endif()
 if(DSP_BUILD_BENCH)
   dsp_bench(caf bench/bench_caf.cpp)

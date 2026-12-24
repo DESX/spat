@@ -67,3 +67,14 @@ function(dsp_bench name source)
                              ${PROJECT_SOURCE_DIR}/core/tests)
   dsp_options(dsp_${name}_bench)
 endfunction()
+
+# dsp_stress(module source seeds): randomised test program, run by ctest for a few seeds.
+# Run it by hand with a first seed and a count for long runs.
+function(dsp_stress name source seeds)
+  add_executable(dsp_${name}_stress ${source})
+  target_link_libraries(dsp_${name}_stress PRIVATE dsp::${name})
+  target_include_directories(dsp_${name}_stress PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src
+                             ${CMAKE_CURRENT_SOURCE_DIR}/tests ${PROJECT_SOURCE_DIR}/core/tests)
+  dsp_options(dsp_${name}_stress)
+  add_test(NAME ${name}.stress COMMAND dsp_${name}_stress 1 ${seeds})
+endfunction()

@@ -22,7 +22,7 @@ double interp_weight(double u) {
     const double edge = u / interp_half;
     if (std::abs(edge) >= 1) return 0;
     if (u == std::floor(u)) return u == 0 ? 1 : 0;
-    constexpr double beta = 5;
+    constexpr double beta = 7;
     static const double scale = bessel_i0(beta);
     return std::sin(pi * u) / (pi * u) * bessel_i0(beta * std::sqrt(1 - edge * edge)) / scale;
 }

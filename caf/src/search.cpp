@@ -235,6 +235,7 @@ search_result run(const plan::data& t, grid g, ring_view<T> x, const search_requ
     res.snr_db = 10 * std::log10(q->snr);
     res.noise_power = q->noise;
     if (q->from_total) res.flags |= flag_noise_from_total;
+    if (std::abs(ref.coupling) > 0.9) res.flags |= flag_ridge;
     const double energy = q->energy;
     res.correlation = energy > 0 ? std::min(1.0, std::sqrt(q->power / energy)) : 0;
     det.uncertainty(q->snr, res.delay_sigma, res.freq_sigma_hz);

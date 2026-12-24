@@ -67,6 +67,34 @@ either axis (impulses, tones) are rejected. A peak outside the window is reporte
 **Estimates** come with one-sigma uncertainties from the Cramér-Rao bound, including the coupling
 between delay and frequency; measured scatter is 0.97 to 1.15 of the reported value.
 
+**Refinement accuracy.** At high SNR the peak is so flat that the surface model must be right to
+about 1e-4 in power, or the maximum moves by more than its own uncertainty. Three things are
+needed for that, all found with the randomised test (see Testing):
+
+- The lag interpolator is a Kaiser-windowed sinc of 17 taps with beta 7: its gain is flat to
+  2e-4 up to a quarter of the lag rate, ten times flatter than beta 5, which biased narrowband
+  estimates by up to two sigma at 35 dB. (Normalising the weights to sum to one fixes only DC
+  and makes wideband references worse.)
+- Coarse rounds interpolate lags half a grid step apart; the last round uses lags one sample
+  apart.
+- A walk along a strongly coupled reference's ridge takes a step only if the exact value at the
+  new centre is higher. Scoring the candidates needs an approximate correction for their
+  frequency offset, and on its own that walked a sweep 250 samples off, 2 dB down.
+
+The reported sigmas include 0.01 resolution cells for the numerical search, measured as the
+scatter between methods above 35 dB.
+
+**Sweeps.** Along the ridge of a strongly coupled reference (`flag_ridge`), noise makes local
+maxima a few cells apart, and the correlation falls off linearly rather than quadratically. The
+error along the ridge can then be several reported sigmas, up to about n / sqrt(SNR) samples;
+across the ridge the sigmas hold. Finding the global maximum along the whole ridge would cost
+tens of milliseconds for long sweeps and is not done.
+
+**Short references at high SNR.** Their own sidelobes can pass the threshold: a full-band
+reference of 128 samples at 35 dB has sidelobes 17 dB above the noise somewhere in a large
+window. With `first_detection` such a sidelobe, if nearer the centre, is what is found; it is
+always weaker than the peak (`peak_policy::strongest` finds the peak).
+
 **`int16` arithmetic.** The reference is stored as (r, i) and (-i, r), so both output parts are
 plain dot products. It is scaled so that the absolute values in any run of 64 samples sum to at
 most 65535; then no 32-bit accumulator can overflow whatever the samples are, and saturating
@@ -227,6 +255,16 @@ out of 200 (1024 bits, at most 8 iterations):
 - Turbo: the recursions against the sum over all possible inputs of short blocks, to 1e-9; an
   independent shift-register encoder; published CRC check values.
 - All: allocation counting, deadlines, cancellation, invalid arguments, concurrent callers.
+- Search, randomised (`dsp_caf_stress first count`; ctest runs 12 seeds): each seed draws a
+  waveform (shaped symbols, full band, sweep), length, windows, signal or none at 21 to 40 dB,
+  `int16` or `float`, and a wrap position, then runs every method on every backend. Checks: no
+  false detection without a signal; detection with one, within six sigmas of the truth (along
+  a sweep's ridge, see above); a first detection off the truth must be a weaker sidelobe of
+  what `strongest` finds; methods agree within two sigmas; repeated and two-thread calls are
+  bit-identical. 13000 seeds: 0 failures. The previous version failed 1338 of them with the
+  same checks, one with a crash (an unallocated buffer in the reference method).
+- The reference method measures noise with a strong peak's full frequency sidelobes, which the
+  block sums of the fast methods attenuate, so its SNR is not compared.
 
 ## Not verified
 

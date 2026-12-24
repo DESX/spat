@@ -32,7 +32,7 @@ void bench_kernels(const std::vector<cs16>& ref, const std::vector<cs16>& x) {
     const double macs = double(block * cols * inner);
     double acc = 0;
     std::printf("Correlation kernels, ns per complex multiply-accumulate, data in L1\n");
-    std::printf("  %-10s %8s %20s %24s %23s\n", "backend", "int16", "float32, converted", "converted per 32 delays", "converted per 4 delays");
+    std::printf("  %-10s %8s %10s %20s %24s %23s\n", "backend", "int16", "int16 x4", "float32, converted", "converted per 32 delays", "converted per 4 delays");
     for (backend b : available_backends()) {
         const kernels k = select_kernels(b);
         std::printf("  %-10s %8.3f", to_string(b), 1e3 / macs * time_us([&] {
@@ -40,6 +40,14 @@ void bench_kernels(const std::vector<cs16>& ref, const std::vector<cs16>& x) {
                 for (std::size_t c = 0; c < cols; ++c) {
                     const dot_result d = k.dot_i16(xi + 2 * c, t.ia.data(), t.ib.data(), block);
                     acc += double(d.re + d.im);
+                }
+        }));
+        std::printf(" %10.3f", 1e3 / macs * time_us([&] {
+            dot_result d[4];
+            for (std::size_t n = 0; n < inner; ++n)
+                for (std::size_t c = 0; c < cols; c += 4) {
+                    k.dot_i16_x4(xi + 2 * c, 1, t.ia.data(), t.ib.data(), block, d);
+                    acc += double(d[0].re + d[3].im);
                 }
         }));
         for (std::size_t every : {0, 32, 4})

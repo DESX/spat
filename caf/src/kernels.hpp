@@ -35,6 +35,10 @@ struct kernels {
     /// n: complex samples, a multiple of kernel_step.
     dot_result (*dot_i16)(const std::int16_t* x, const std::int16_t* a, const std::int16_t* b,
                           std::size_t n);
+    /// The same for four delays `hop` complex samples apart, sharing the reference
+    /// loads. Exact, like dot_i16.
+    void (*dot_i16_x4)(const std::int16_t* x, std::size_t hop, const std::int16_t* a,
+                       const std::int16_t* b, std::size_t n, dot_result* out);
     /// Four delays `hop` complex samples apart, sharing the reference loads.
     void (*dot_f32_x4)(const float* x, std::size_t hop, const float* a, const float* b, std::size_t n,
                        float* re, float* im);

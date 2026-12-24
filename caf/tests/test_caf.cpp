@@ -103,6 +103,9 @@ void test_int_kernel() {
             ref_table ref;
             ref.build_i16(r.data(), n);
             const std::size_t pad = round_up(n, kernel_step);
+            // Four-delay kernel: the five patterns side by side, one delay per pattern
+            // (hop = pad), and random samples at small hops.
+            std::vector<std::int16_t> all;
             for (int part = 0; part < 5; ++part) {
                 std::vector<std::int16_t> x(2 * pad);
                 for (std::size_t i = 0; i < x.size(); ++i) {
@@ -121,7 +124,28 @@ void test_int_kernel() {
                     const auto p = select_kernels(b).dot_i16(x.data(), ref.ia.data(), ref.ib.data(), pad);
                     CHECK(p.re == re && p.im == im, "%s", to_string(b));
                 }
+                all.insert(all.end(), x.begin(), x.end());
             }
+            for (std::size_t i = 0; i < 2 * pad; ++i) all.push_back(std::int16_t(int(rng() % 65536) - 32768));
+            const auto exact = [&](std::size_t from) {
+                dot_result d{0, 0};
+                for (std::size_t i = 0; i < 2 * pad; ++i)
+                    d.re += std::int64_t(all[2 * from + i]) * ref.ia[i], d.im += std::int64_t(all[2 * from + i]) * ref.ib[i];
+                return d;
+            };
+            for (std::size_t start : {std::size_t(0), pad})
+                for (std::size_t hop : {std::size_t(0), std::size_t(1), std::size_t(3), pad}) {
+                    if (start + 3 * hop + pad > all.size() / 2) continue;
+                    for (backend b : backends()) {
+                        dot_result d[4];
+                        select_kernels(b).dot_i16_x4(all.data() + 2 * start, hop, ref.ia.data(), ref.ib.data(), pad, d);
+                        for (std::size_t c = 0; c < 4; ++c) {
+                            const dot_result e = exact(start + c * hop);
+                            CHECK(d[c].re == e.re && d[c].im == e.im, "x4 %s n %zu hop %zu delay %zu", to_string(b), n,
+                                  hop, c);
+                        }
+                    }
+                }
         }
 }
 
@@ -629,11 +653,17 @@ void test_control() {
             q.control = dsp::run_control::within(std::chrono::seconds(-1));
             auto r = run(x, q);
             CHECK(r.code == status::deadline_expired && !r && r.stats.hypotheses == 0);
-            // A deadline part way: prompt, and what was found so far is kept.
-            q.control = dsp::run_control::within(std::chrono::milliseconds(20));
+            // A deadline part way: prompt, and what was found so far is kept. Part way
+            // is measured, so that a fast machine does not finish first.
+            q.control = {};
+            // (The reference method is far slower than any deadline here.)
+            const double whole_us = m == method::reference ? 60e3 : run(x, q).stats.execute_us;
+            const auto part = std::chrono::microseconds(std::int64_t(whole_us / 3));
+            q.control = dsp::run_control::within(part);
             r = run(x, q);
-            CHECK(r.code == status::deadline_expired && r.stats.execute_us < 60e3, "%s %d: %s after %.0f us", name(m),
-                  threads, to_string(r.code), r.stats.execute_us);
+            CHECK(r.code == status::deadline_expired && r.stats.execute_us < whole_us / 3 + 40e3,
+                  "%s %d: %s after %.0f of %.0f us", name(m), threads, to_string(r.code), r.stats.execute_us,
+                  whole_us);
             if (m == method::spectral)
                 CHECK(r.state == outcome::detection && std::abs(r.delay - 30000) < 1, "%s", to_string(r.state));
             std::atomic<bool> cancel{true};

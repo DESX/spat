@@ -389,11 +389,20 @@ private:
     /// falls so slowly that the best coarse cell can be far from the peak. Walk it in
     /// strides of one frequency cell before climbing.
     void walk_ridge(double& tau, double& freq) {
-        const double cell = 1.0 / double(pl_.n);
-        const int stride = std::clamp(int(std::min(std::round(cell / std::abs(ridge_)), 1e9)), 1,
-                                      std::max(1, int(pl_.n / 16)));
+        const int stride = ridge_stride();
+        double prev_tau = tau, prev_freq = freq, prev_value = -1;
         for (int round = 0; round < 16 && !stop_.stop(); ++round) {
             surface s = make_surface(std::ptrdiff_t(std::lround(tau)), 0, freq, stride);
+            // The candidates below are scored with an approximate correction for their
+            // frequency offset, which can favour points far along the ridge. The
+            // centre of each new surface needs none: a step stands only if it is
+            // higher there.
+            const double centre = s.at(s.tau0, freq);
+            if (round > 0 && !(centre > prev_value)) {
+                tau = prev_tau, freq = prev_freq;
+                return;
+            }
+            prev_tau = tau, prev_freq = freq, prev_value = centre;
             double best = -1;
             int at = 0;
             for (int k = -interp_half; k <= interp_half; ++k) {
@@ -405,6 +414,11 @@ private:
             tau = s.tau0 + at * stride, freq += ridge_ * at * stride;
             if (std::abs(at) <= 1) return;
         }
+    }
+
+    int ridge_stride() const {
+        const double cell = 1.0 / double(pl_.n);
+        return std::clamp(int(std::min(std::round(cell / std::abs(ridge_)), 1e9)), 1, std::max(1, int(pl_.n / 16)));
     }
 
     verdict refine(const row_stat& r, double freq, double noise, peak& q) {
@@ -429,6 +443,13 @@ private:
             const double ht = std::min(0.5 * gap, 0.2 * pl_.time_res);
             climb(s, tau, freq, power, ht, 0.2 * cell);
             if (std::abs(tau - s.tau0) <= 2.0 * gap && std::abs(freq - s.freq0) <= 0.9 * cell) break;
+        }
+        // Lags more than a sample apart hold the signal nearer the interpolator's band
+        // edge, where it is least accurate. Finish on unit-spaced lags.
+        for (int round = 0; gap > 1 && round < 3 && !stop_.stop(); ++round) {
+            s = make_surface(std::ptrdiff_t(std::lround(tau)), 0, freq, 1);
+            climb(s, tau, freq, power, std::min(0.5, 0.2 * pl_.time_res), 0.1 * cell);
+            if (std::abs(tau - s.tau0) <= 2.0) break;
         }
         // Not close enough for the exact pass to rescue.
         if (stop_.stopped() || !(power > 0)) return verdict::reject;
@@ -572,8 +593,10 @@ public:
         const double slope = std::abs(pl_.coupling) * pl_.dur_rms / pl_.bw_rms;
         const double t = solve(free * pl_.bw_rms * pl_.bw_rms, 2 * pl_.edge);
         const double f = solve(free * pl_.dur_rms * pl_.dur_rms, 2 * pl_.edge * slope);
-        // Plus a small allowance for the numerical peak search.
-        time = std::hypot(t, 0.003 * pl_.time_res);
+        // Plus an allowance for the numerical peak search: the surface model is good
+        // to about 1e-4 in power, which on a flat peak is 0.01 resolution cells
+        // (measured with the randomised test; it matters above about 35 dB).
+        time = std::hypot(t, 0.01 * pl_.time_res);
         freq_hz = std::hypot(f, 0.003 / double(pl_.n)) * pl_.fs;
     }
 

@@ -168,7 +168,9 @@ struct worker_sizes {
         ring = ring_tags * 2 * l.block;
         rows = l.rows_per_chunk();
         toned = n;
-        big = p.ref->critically_sampled ? p.ref->fft.size() : 0;
+        // Fractional delays of the reference: refinement of a critically sampled one,
+        // and every row of the reference method.
+        big = p.ref->critically_sampled || (l.how == method::reference && l.fracs > 1) ? p.ref->fft.size() : 0;
     }
     std::size_t bytes() const {
         return (sums + fine) * 8 + lanes * 32 + power * 16 + scratch * 12 + converted * 4 +
@@ -243,7 +245,15 @@ void direct_sums(const kernels& k, const ring_view<T>& x, const ref_table& ref, 
         float* im = out.im.data() + b * out.stride + col0;
         if constexpr (integer) {
             if (!as_float) {
-                for (int c = 0; c < cols; ++c) {
+                int c = 0;
+                for (; c + 4 <= cols; c += 4) {
+                    dot_result d[4];
+                    k.dot_i16_x4(reinterpret_cast<const std::int16_t*>(p + std::size_t(c) * std::size_t(hop)),
+                                 std::size_t(hop), ref.ia.data() + 2 * at, ref.ib.data() + 2 * at, len, d);
+                    for (int q = 0; q < 4; ++q)
+                        re[c + q] = float(d[q].re) * ref.inorm, im[c + q] = float(d[q].im) * ref.inorm;
+                }
+                for (; c < cols; ++c) {
                     const cs16* s = p + std::size_t(c) * std::size_t(hop);
                     const dot_result d = k.dot_i16(reinterpret_cast<const std::int16_t*>(s),
                                                    ref.ia.data() + 2 * at, ref.ib.data() + 2 * at, len);

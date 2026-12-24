@@ -33,6 +33,11 @@ dot_result dot_i16_scalar(const std::int16_t* x, const std::int16_t* a, const st
     return {re, im};
 }
 
+void dot_i16_x4_scalar(const std::int16_t* x, std::size_t hop, const std::int16_t* a,
+                       const std::int16_t* b, std::size_t n, dot_result* out) {
+    for (std::size_t c = 0; c < 4; ++c) out[c] = dot_i16_scalar(x + 2 * c * hop, a, b, n);
+}
+
 void dot_f32_x4_scalar(const float* x, std::size_t hop, const float* a, const float* b, std::size_t n,
                        float* re, float* im) {
     for (std::size_t c = 0; c < 4; ++c) {
@@ -72,6 +77,44 @@ dot_result dot_i16_neon(const std::int16_t* x, const std::int16_t* a, const std:
     }
     return {vaddvq_s64(re), vaddvq_s64(im)};
 }
+
+// Four delays: the reference is loaded once for all of them, and the sixteen
+// accumulators are independent, so the loop is limited by multiply throughput
+// rather than by the latency of one accumulator chain.
+void dot_i16_x4_neon(const std::int16_t* x, std::size_t hop, const std::int16_t* a,
+                     const std::int16_t* b, std::size_t n, dot_result* out) {
+    const std::int16_t* p[4] = {x, x + 2 * hop, x + 4 * hop, x + 6 * hop};
+    int64x2_t re[4], im[4];
+    for (int c = 0; c < 4; ++c) re[c] = im[c] = vdupq_n_s64(0);
+    while (n > 0) {
+        const std::size_t run = std::min(n, accumulate_run);
+        int32x4_t r0[4], r1[4], i0[4], i1[4];
+        for (int c = 0; c < 4; ++c) r0[c] = r1[c] = i0[c] = i1[c] = vdupq_n_s32(0);
+        for (std::size_t k = 0; k < run; k += kernel_step) {
+            const int16x8_t a0 = vld1q_s16(a), a1 = vld1q_s16(a + 8);
+            const int16x8_t b0 = vld1q_s16(b), b1 = vld1q_s16(b + 8);
+            for (int c = 0; c < 4; ++c) {
+                const int16x8_t x0 = vld1q_s16(p[c]), x1 = vld1q_s16(p[c] + 8);
+                r0[c] = vmlal_s16(r0[c], vget_low_s16(x0), vget_low_s16(a0));
+                i0[c] = vmlal_s16(i0[c], vget_low_s16(x0), vget_low_s16(b0));
+                r1[c] = vmlal_high_s16(r1[c], x0, a0);
+                i1[c] = vmlal_high_s16(i1[c], x0, b0);
+                r0[c] = vmlal_s16(r0[c], vget_low_s16(x1), vget_low_s16(a1));
+                i0[c] = vmlal_s16(i0[c], vget_low_s16(x1), vget_low_s16(b1));
+                r1[c] = vmlal_high_s16(r1[c], x1, a1);
+                i1[c] = vmlal_high_s16(i1[c], x1, b1);
+                p[c] += 16;
+            }
+            a += 16, b += 16;
+        }
+        for (int c = 0; c < 4; ++c) {
+            re[c] = vpadalq_s32(re[c], vaddq_s32(r0[c], r1[c]));
+            im[c] = vpadalq_s32(im[c], vaddq_s32(i0[c], i1[c]));
+        }
+        n -= run;
+    }
+    for (int c = 0; c < 4; ++c) out[c] = {vaddvq_s64(re[c]), vaddvq_s64(im[c])};
+}
 #endif
 
 void dot_f32_x4_simd(const float* x, std::size_t hop, const float* a, const float* b, std::size_t n,
@@ -98,11 +141,11 @@ kernels select_kernels(backend b) {
 #if defined(DSP_HAVE_AVX2) && !defined(DSP_FORCE_SCALAR)
     if (b == backend::avx2) return avx2_kernels();
 #endif
-    if (b == backend::reference) return {dot_i16_scalar, dot_f32_x4_scalar};
+    if (b == backend::reference) return {dot_i16_scalar, dot_i16_x4_scalar, dot_f32_x4_scalar};
 #if DSP_NEON
-    return {dot_i16_neon, dot_f32_x4_simd};
+    return {dot_i16_neon, dot_i16_x4_neon, dot_f32_x4_simd};
 #else
-    return {dot_i16_scalar, dot_f32_x4_simd};  // compilers turn this dot product into pmaddwd
+    return {dot_i16_scalar, dot_i16_x4_scalar, dot_f32_x4_simd};  // compilers turn this dot product into pmaddwd
 #endif
 }
 
