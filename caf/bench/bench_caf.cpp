@@ -167,5 +167,28 @@ int main(int argc, char** argv) {
                 std::printf("%s%s\n", how == method::automatic ? "  -> " : "", how == method::automatic ? to_string(r.stats.used) : "");
             }
         }
+
+    // A narrow window, where a direct method should win: which one `automatic` picks.
+    const double narrow = 40;
+    std::printf("\nNarrow window (%.0f samples), one thread, microseconds\n  %-16s %-9s %16s %16s\n", narrow, "method",
+                "backend", "at centre", "no signal");
+    q.time_span = narrow;
+    pc.typical_time_span = narrow, pc.threads = 1;
+    for (method how : {method::direct_int16, method::direct_float32, method::spectral, method::automatic})
+        for (backend b : available_backends()) {
+            if (b == backend::reference) continue;
+            pc.how = how, pc.simd = b;
+            const auto p = plan::prepare(*prepared, pc);
+            auto ws = p->make_workspace();
+            search_result r;
+            std::printf("  %-16s %-9s", to_string(how), to_string(p->info().simd));
+            for (std::size_t i : {std::size_t(0), std::size_t(4)}) {
+                const double us = time_us([&] { r = p->search(views[i], q, *ws); }, 100);
+                const bool right = i == 0 ? bool(r) && std::abs(r.delay - places[0].tau) < 1
+                                          : r.code == dsp::status::ok && r.state == outcome::no_detection;
+                std::printf(" %15.0f%s", us, right ? " " : "x");
+            }
+            std::printf("%s%s\n", how == method::automatic ? "  -> " : "", how == method::automatic ? to_string(r.stats.used) : "");
+        }
     return 0;
 }

@@ -5,6 +5,7 @@ target_link_libraries(dsp_despread PUBLIC dsp::core)
 if(DSP_BUILD_TESTS)
   dsp_tests(despread tests/test_despread.cpp kernels loops noiseless backends wrap carrier timing
             regions resume quality arguments control allocation concurrency)
+  dsp_stress(despread tests/stress_despread.cpp 12)
 endif()
 if(DSP_BUILD_BENCH)
   dsp_bench(despread bench/bench_despread.cpp)

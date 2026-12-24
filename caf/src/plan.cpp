@@ -71,10 +71,24 @@ layout make_layout(const reference::data& pl, const plan_config& p, method how) 
     return l;
 }
 
+/// The faster direct loop for int16 samples on this backend. With NEON the widening
+/// int16 multiply-accumulate issues on fewer pipes than the float one, and converting
+/// a block of samples once for the float loop is 1.8 times faster (measured on
+/// Neoverse N2 and V3; llvm-mca predicts the same for Cortex-A72). On x86 the int16
+/// loop is the faster one, by 5 to 20 %.
+method direct_for(backend b) {
+#if defined(__aarch64__)
+    if (b == backend::simd128) return method::direct_float32;
+#endif
+    (void)b;
+    return method::direct_int16;
+}
+
 /// Cost model, in units of one complex multiply-accumulate of the direct engine.
 /// The ratio is what matters; bench/ prints the numbers to check it on a target.
 method choose_method(const reference::data& pl, const plan_config& p) {
     if (p.how != method::automatic) return p.how;
+    const method direct_method = direct_for(resolve(p.simd));
     const layout d = make_layout(pl, p, method::direct_int16);
     const layout s = make_layout(pl, p, method::spectral);
     const double tables_per_delay = double(d.bands) * d.fracs;
@@ -86,7 +100,7 @@ method choose_method(const reference::data& pl, const plan_config& p) {
     const double fft = m * (std::log2(m) + 2) * 1.1;
     const double chunks = std::ceil((extent + s.hop) / double(s.extent()));
     const double spectral = double(s.blocks) * fft * (1 + chunks * tables_per_delay) + chunks * 4 * fft;
-    return spectral < direct ? method::spectral : method::direct_int16;
+    return spectral < direct ? method::spectral : direct_method;
 }
 
 }  // namespace
