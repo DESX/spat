@@ -38,11 +38,15 @@ What agrees with the reference backend, as tested:
 | `int16` correlation sums | yes | |
 | search | detection decision on clear signals | estimates within their reported uncertainty |
 | despreading | status, sample adjustments; bits whose soft value is not within 1e-3 of zero | soft values within 2e-4 of the amplitude (or of their rms, if larger) |
-| turbo | status; for blocks that decode also bits and iteration count | one max-log pass 1e-3; one log-MAP pass 0.02 (LLR units, unit-size inputs); final LLRs 5 % |
+| turbo | status; for blocks both decode, the bits | iteration count within two half iterations; one max-log pass 1e-3; one log-MAP pass 0.02 (LLR units, unit-size inputs); final LLRs 5 % |
 
 A block that does not decode is an exception: the iteration is then chaotic, and float and double
-wander apart. Both report failure, but the candidate bits may differ. Likewise, right at the
-detection threshold the search methods disagree on a few percent of captures.
+wander apart. Both report failure, but the candidate bits may differ. A decision that rests on a
+near tie can also part them at any SNR: a CRC that passes one half iteration earlier, a stopping
+measure that lands on its target. Over 200000 randomised decodes 2.3 % differed from the
+reference backend in some detail, and 0.02 % were decoded by one backend and not the other.
+Likewise, right at the detection threshold the search methods disagree on a few percent of
+captures.
 
 ## Synchronisation
 
@@ -275,6 +279,16 @@ out of 200 (1024 bits, at most 8 iterations):
   linear range min(d, T - d) and its error clamp). 60000 seeds: 0 failures. The
   only change needed was the tolerance on soft values, 1e-4 to 2e-4, for a -4 dB channel
   with a wide carrier loop.
+- Turbo, randomised (`dsp_turbo_stress`): block sizes 40 to 1540, two constituent codes of
+  memory 2 to 6 with one or two parities (random taps, or primitive feedback), random
+  interleaver and termination, the standard layout or a punctured, shuffled one with
+  repetitions and filler, either sign, inversion groups with one inverted, either algorithm, 1
+  to 10 iterations, every stopping rule, CRC of 0 to 32 bits, `int16` or `float`, a wrap.
+  Checks: the reference backend as in the table; `int16` decodes exactly as the same integers
+  given as `float`; repeatable; at 7 dB and above a code from primitive polynomials with a CRC
+  decodes, with the right inversion hypothesis. 50000 seeds: 0 failures. Random taps alone
+  can make codes that fail at 7 dB (1 + D^2 = (1 + D)^2 as feedback, say); they are only
+  compared, not required to decode.
 
 ## Not verified
 

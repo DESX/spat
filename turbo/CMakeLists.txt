@@ -4,6 +4,7 @@ target_link_libraries(dsp_turbo PUBLIC dsp::core)
 if(DSP_BUILD_TESTS)
   dsp_tests(turbo tests/test_turbo.cpp crc recursion clean backends layouts wrap error_rate inversion
             verdicts convergence arguments control allocation concurrency)
+  dsp_stress(turbo tests/stress_turbo.cpp 12)
 endif()
 if(DSP_BUILD_BENCH)
   dsp_bench(turbo bench/bench_turbo.cpp)

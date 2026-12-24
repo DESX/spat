@@ -70,7 +70,10 @@ enum class metric_sign {
 enum class convergence {
     none,
     stable_decisions,   ///< no bit changed for stable_count half iterations in a row
-    mean_reliability,   ///< mean |log-likelihood ratio| reached reliability_target
+    /// Mean |log-likelihood ratio| reached reliability_target. The ratios include the
+    /// channel's share, which on its own is about 4 * rate * Eb/N0 (as a ratio): set
+    /// the target above that, or a strong channel stops after one half iteration.
+    mean_reliability,
 };
 
 /// Cyclic redundancy check in the usual parametrisation. The check occupies the last
