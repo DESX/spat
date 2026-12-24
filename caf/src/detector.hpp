@@ -38,7 +38,9 @@ struct peak {
 };
 enum class verdict { reject, detect, outside };
 
-struct mark { double tau, freq; };
+/// A point refinement started from or reached, with the power found there (infinite
+/// if refinement gave up).
+struct mark { double tau, freq, power; };
 
 /// What one side of the search has learnt. The far side starts from a copy of the
 /// near side's state after the central chunk; from then on they are independent, so
@@ -61,7 +63,11 @@ struct side_state {
         seen_lo = std::numeric_limits<std::ptrdiff_t>::max(), seen_hi = 0;
         found = hinted = false;
     }
-    void remember(double tau, double freq) { marks[mark_total++ % mark_count] = {tau, freq}; }
+    mark& remember(double tau, double freq, double power = std::numeric_limits<double>::infinity()) {
+        mark& m = marks[mark_total++ % mark_count];
+        m = {tau, freq, power};
+        return m;
+    }
 };
 
 template <class T>
@@ -145,26 +151,45 @@ private:
         for (int b = 1; b < l.bands; ++b)
             if (std::abs(t_.band_center[std::size_t(b)] - q.freq) <
                 std::abs(t_.band_center[std::size_t(band)] - q.freq)) band = b;
-        // The table of the last surface is that copy, at a frequency within a cell.
-        const bool whole = std::is_same_v<T, cs16>;
-        if (whole && t_.exact_float) w_.table.build_i16(w_.toned.data(), pl_.n);  // the surface built float only
-        const void* copy = whole ? static_cast<const void*>(w_.table.ia.data()) : w_.table.fa.data();
-        const double norm = whole ? w_.table.inorm : w_.table.fnorm, energy = 1 / (norm * norm);
-        const ring_view<T> view(static_cast<const T*>(copy), pl_.n);
+        // The table of the last surface is that copy, at a frequency within a cell. It
+        // has integer values if the surface used the integer loop, float ones otherwise.
         const std::ptrdiff_t center = std::ptrdiff_t(std::lround(q.tau));
         const std::ptrdiff_t lo = s_.seen_lo - center, hi = s_.seen_hi - center;
         constexpr int rows = 16;
+        // Delays spread over what was visited. Over a wide range, evenly spaced and four
+        // at a time (if the scratch holds their span); the grid then covers at least
+        // 88 % of the range. Over a narrow one, one at a time, spread over all of it:
+        // packed together they could all sit on the peak's own main lobe.
+        const std::ptrdiff_t step = (hi - lo) / (rows - 1);
+        const bool grouped = step >= 8 && l.block + 3 * std::size_t(step) + kernel_step <= w_.iscratch.size();
         row_stat stats[rows];
         w_.rows.clear();  // the caller's rows have been copied to w_.todo by now
-        for (int k = 0; k < rows; k += 4) {
-            w_.fine.stride = block_sums::stride_for(4);
-            for (int c = 0; c < 4; ++c)
-                direct_sums(t_.k, view, t_.tables[std::size_t(band * l.fracs)], false, l.block,
-                            lo + (hi - lo) * (k + c) / (rows - 1), 1, 1, w_.fine, w_, nullptr, c);
-            w_.rows.clear();
-            transform_rows(t_, w_.fine, 4, w_, w_.rows);
-            for (int c = 0; c < 4; ++c) stats[k + c] = w_.rows[std::size_t(c)];
+        const auto measure = [&](const auto& view, bool as_float) {
+            for (int k = 0; k < rows; k += 4) {
+                if (grouped) {
+                    direct_sums(t_.k, view, t_.tables[std::size_t(band * l.fracs)], as_float, l.block, lo + step * k,
+                                int(step), 4, w_.fine, w_);
+                } else {
+                    w_.fine.stride = block_sums::stride_for(4);
+                    for (int c = 0; c < 4; ++c)
+                        direct_sums(t_.k, view, t_.tables[std::size_t(band * l.fracs)], as_float, l.block,
+                                    lo + (hi - lo) * (k + c) / (rows - 1), 1, 1, w_.fine, w_, nullptr, c);
+                }
+                w_.rows.clear();
+                transform_rows(t_, w_.fine, 4, w_, w_.rows);
+                for (int c = 0; c < 4; ++c) stats[k + c] = w_.rows[std::size_t(c)];
+            }
+        };
+        double norm = w_.table.fnorm;
+        bool integer = false;
+        if constexpr (std::is_same_v<T, cs16>) integer = !t_.exact_float;
+        if (integer) {
+            norm = w_.table.inorm;
+            measure(ring_view<cs16>(reinterpret_cast<const cs16*>(w_.table.ia.data()), pl_.n), false);
+        } else {
+            measure(ring_view<cf32>(reinterpret_cast<const cf32*>(w_.table.fa.data()), pl_.n), true);
         }
+        const double energy = 1 / (norm * norm);
         std::sort(stats, stats + rows, [](const row_stat& a, const row_stat& b) { return a.level < b.level; });
         return double(stats[rows / 2].level) / energy;
     }
@@ -221,10 +246,13 @@ private:
         else if (r.peak > s_.top[weakest].peak) s_.top[weakest] = {r.tau, r.peak};
     }
 
-    bool seen(double tau, double freq) const {
+    /// Near a point already refined. Unless the candidate is the stronger one: a coarse
+    /// cell is an exact value of the surface, so one above what refinement found
+    /// nearby shows that refinement stopped on a shoulder short of the peak.
+    bool seen(double tau, double freq, double peak) const {
         for (std::size_t i = 0; i < std::min(s_.mark_total, mark_count); ++i)
             if (std::abs(s_.marks[i].tau - tau) <= pl_.time_res &&
-                std::abs(s_.marks[i].freq - freq) * double(pl_.n) <= 1.5)
+                std::abs(s_.marks[i].freq - freq) * double(pl_.n) <= 1.5 && peak <= 1.05 * s_.marks[i].power)
                 return true;
         return false;
     }
@@ -232,14 +260,15 @@ private:
     /// Full treatment of one coarse candidate.
     bool examine(const row_stat& r, double noise, peak& q, std::size_t& examined) {
         double freq = cell_freq(r);
-        if (seen(r.tau, freq)) return false;
+        if (seen(r.tau, freq, double(r.peak))) return false;
         if (!recheck_row(r, noise, freq)) return false;
         ++examined;
         ++s_.candidates;
-        s_.remember(r.tau, freq);
+        mark& start = s_.remember(r.tau, freq);
         const verdict v = refine(r, freq, noise, q);
         if (v == verdict::reject) return false;
-        s_.remember(q.tau, q.freq);
+        start.power = q.power;
+        s_.remember(q.tau, q.freq, q.power);
         if (v == verdict::detect) return true;
         if (!s_.hinted || q.power > s_.hint.power) s_.hint = q, s_.hinted = true;
         return false;
@@ -501,20 +530,30 @@ private:
         // is close enough in frequency not to matter within one block.
         double frac = s.tau0 - std::floor(s.tau0), off = q.freq - s.freq0;
         if (std::abs(off) * double(max_block) > 0.05) retuned(0, q.freq), frac = off = 0;
-        if (std::is_same_v<T, cs16> && t_.exact_float) w_.table.build_i16(w_.toned.data(), pl_.n);
-        const ref_table& ref = w_.table;  // one delay at a time: the integer loop is cheaper
+        const ref_table& ref = w_.table;
+        const std::size_t blocks = (pl_.n + max_block - 1) / max_block;
+        const std::ptrdiff_t at = std::ptrdiff_t(std::lround(q.tau - frac)), step = pl_.ridge_step;
+        // Four delays a side, step apart: one pass each if all are valid and their span
+        // fits the scratch, else one at a time.
+        const bool fits = step > 0 && max_block + 3 * std::size_t(step) + kernel_step <= w_.iscratch.size();
         double excess = 0;
         int count = 0;
-        for (int side = -1; side <= 1; side += 2)
+        for (int side = -1; side <= 1; side += 2) {
+            const std::ptrdiff_t nearest = at + side * step, farthest = at + side * 4 * step;
+            const std::ptrdiff_t first = std::min(nearest, farthest);
+            const bool grouped = fits && first >= 0 && std::max(nearest, farthest) <= last_delay_;
+            if (grouped) direct_sums(t_.k, x_, ref, t_.exact_float, max_block, first, int(step), 4, w_.fine, w_);
             for (int k = 1; k <= 4; ++k) {
-                const std::ptrdiff_t d = std::ptrdiff_t(std::lround(q.tau - frac)) + side * k * pl_.ridge_step;
+                const std::ptrdiff_t d = at + side * k * step;
                 if (d < 0 || d > last_delay_) continue;
-                direct_sums(t_.k, x_, ref, false, max_block, d, 1, 1, w_.fine, w_);
-                const double pw = dft_power(w_.fine, 0, (pl_.n + max_block - 1) / max_block,
-                                            off * double(max_block));
+                std::size_t col = 0;
+                if (grouped) col = std::size_t((d - first) / step);
+                else direct_sums(t_.k, x_, ref, t_.exact_float, max_block, d, 1, 1, w_.fine, w_);
+                const double pw = dft_power(w_.fine, col, blocks, off * double(max_block));
                 excess += std::max(0.0, pw - pl_.ridge_expected[k - 1] * q.power);
                 ++count;
             }
+        }
         return count >= 2 && excess / count > 0.25 * q.power;
     }
 

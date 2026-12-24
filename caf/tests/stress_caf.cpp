@@ -101,6 +101,7 @@ bool identical(const search_result& a, const search_result& b) {
            a.snr_db == b.snr_db && a.amplitude == b.amplitude && a.flags == b.flags;
 }
 
+std::size_t near_threshold = 0;
 int failures = 0;
 #define EXPECT(cond, ...)                                              \
     do {                                                               \
@@ -189,6 +190,13 @@ void run(unsigned seed, const trial& t, const std::vector<T>& flat, int& bad) {
                 EXPECT(identical(r, p2->search(view, q, *ws2)), "%s: two threads differ", name.c_str());
             }
             if (!t.present) {
+                // The threshold allows about M exp(-10^(13 / 10)) false detections per
+                // search of M cells, some 1e-4 here: they happen. One dB higher the rate
+                // is 1e-11 per cell, and a detection there is an error.
+                if (r.state != outcome::no_detection && r.snr_db < q.min_snr_db + 1) {
+                    ++near_threshold;
+                    continue;
+                }
                 EXPECT(r.state == outcome::no_detection, "%s: false %s snr %.2f at %.1f", name.c_str(),
                        to_string(r.state), r.snr_db, r.delay);
                 continue;
@@ -279,6 +287,7 @@ int main(int argc, char** argv) {
         }
         bad_seeds += bad > 0;
     }
-    std::printf("%s: %d of %u seeds failed\n", bad_seeds ? "FAIL" : "ok", bad_seeds, count);
+    std::printf("%s: %d of %u seeds failed; %zu runs with a false detection within 1 dB of the threshold\n",
+                bad_seeds ? "FAIL" : "ok", bad_seeds, count, near_threshold);
     return bad_seeds ? 1 : 0;
 }
