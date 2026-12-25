@@ -334,6 +334,19 @@ void test_layouts() {
     const bits block = t.block(rng);
     CHECK(t.decode(transmit(encode(t.c, block), 3, 0.25, rng)).classification == verdict::accepted);
     CHECK(t.accepted == t.payload(block));
+    // ... or only in its own order: then the decoder must de-interleave it.
+    bench v(400, rng);
+    v.c.crc = crc16;
+    v.layout = make_layout(v.c);
+    for (slot& q : v.layout)
+        if (q.what == slot::stream::systematic && q.step < 400) q.what = slot::stream::systematic_interleaved;
+    v.prepare();
+    for (int trial = 0; trial < 2; ++trial) {
+        const bits sent = v.block(rng);
+        const result r = v.decode(transmit(encode(v.c, sent), 4, 1. / 3, rng));
+        CHECK(r.classification == verdict::accepted && v.accepted == v.payload(sent), "interleaved systematic, trial %d",
+              trial);
+    }
 }
 
 template <class T>
