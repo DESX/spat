@@ -1,6 +1,7 @@
 // The 16-bit pass against the same integers in unbounded arithmetic: must be equal
 // bit for bit if nothing saturates. Every 8-state code, every length, adversarial inputs.
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <random>
 #include "dsp/aligned.hpp"
@@ -30,6 +31,13 @@ int main() {
         }
         float top = 0; for (auto& a : x) for (float v : a) top = std::max(top, std::abs(v));
         const float scale = top > 0 ? 4096.f / float(per) / top : 1;
+        // Keep clear of halves: with fused multiply-add the library rounds the exact
+        // product, without it the rounded one, and near a half those differ by a unit.
+        static const bool ties = std::getenv("EXACT_TIES") != nullptr;
+        for (auto& a : x) for (float& v : a) {
+            const double u = std::abs(0.5 * double(scale) * double(v)), f = u - std::floor(u);
+            if (!ties && std::abs(f - 0.5) < 1e-3) v *= float((u - 0.01) / u);
+        }
         std::vector<std::vector<std::int64_t>> q(per, std::vector<std::int64_t>(N));
         for (unsigned j = 0; j < per; ++j) for (std::size_t k = 0; k < N; ++k) q[j][k] = std::llrint(std::nearbyint(0.5f * scale * x[j][k]));
         plain::code pc{3, c.feedback, {}}; for (unsigned j = 0; j < c.parity_count; ++j) pc.par.push_back(c.parity[j]);
