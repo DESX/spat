@@ -386,7 +386,7 @@ eight is one table lookup.
 Accuracy: the same block error rate as float max-log from 40 to 6144 bits; decisions agree on
 all but a few blocks in a thousand at the waterfall, and after one iteration reliabilities
 differ from float by under 1 % of the block's largest. Speed at 6144 bits, rate 1/3 (CI, one
-run each): Neoverse N2 6.0 against 4.2 Mbit/s for float max-log; Neoverse V3 about the same
+run each): Neoverse N2 5.6 to 6.0 against 4.2 Mbit/s for float max-log; Neoverse V3 about the same
 as float (3.9 to 4.6 against 4.3, run to run); x86 (Xeon, AVX2) no faster than float. So
 it pays on cores with few or narrow float pipes, and is off by default.
 

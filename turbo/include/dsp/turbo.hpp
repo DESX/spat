@@ -112,14 +112,16 @@ struct config {
 
     metric_sign sign = metric_sign::positive_is_zero;
     /// Factor that turns metrics into log-likelihood ratios. Matters for log_map;
-    /// max_log does not depend on it.
+    /// max_log does not depend on it, as long as metrics times this stay within 10^4,
+    /// where they are clamped (at 10^4 times the true ratio, 21 of 400 blocks failed at
+    /// 1.5 dB that decode otherwise). mean_reliability is in these units too.
     double metric_scale = 1;
 
     algorithm algo = algorithm::log_map;
     /// With max_log and 8-state codes on a SIMD backend (and on AArch64 at most two
     /// parity bits per step): path metrics in 16 bits, the eight states in one vector.
     /// Inputs are scaled per half iteration, so no scale needs choosing. Same error
-    /// rates as float; 1.4 times as fast on Neoverse N2, no faster on x86 or Neoverse
+    /// rates as float; 1.35 times as fast on Neoverse N2, no faster on x86 or Neoverse
     /// V3. See DESIGN.md. Ignored otherwise.
     bool fixed_point = false;
     double extrinsic_scale = 0;  ///< 0 = default: 1 for log_map, 0.75 for max_log
