@@ -58,7 +58,8 @@ returns an `expected<T>` holding either the object or a status and a message.
 
 Complete programs for each, with synthetic signals and a check of the answer, are in
 [examples/](examples): `find.cpp`, `despread.cpp` (in two calls, as samples arrive) and
-`decode.cpp`. ctest runs them.
+`decode.cpp`. `receiver.cpp` uses all three in a row, see
+[below](#the-three-blocks-together). ctest runs them.
 
 ### Find a waveform
 
@@ -133,6 +134,70 @@ out.accepted = bits;
 auto r = plan->decode(dsp::ring_view<float>(metrics), out, {}, *ws);
 if (r.classification == dsp::turbo::verdict::accepted) use(bits);
 ```
+
+## The three blocks together
+
+[examples/receiver.cpp](examples/receiver.cpp) is a whole receiver. It makes its own
+recording (a burst of 61 characters, weaker than the noise, at an unknown time, frequency
+and phase, sent by a clock 20 ppm slow), then finds, despreads and decodes it:
+
+```
+$ ./build/examples/dsp_example_receiver
+SNR -20.0 dB per sample, -1.9 dB per symbol
+  sent:     burst at sample 4546.78, -181.03 Hz
+  find:     sample 4546.87 +- 0.10, -177.84 +- 5.56 Hz, 19.3 dB
+  despread: 1676 symbols, timing moved 2 times, 14.7 % of coded bits wrong
+  decode:   accepted after 3 half iterations
+  text:     "Three blocks, one receiver: found, despread and decoded.     "
+```
+
+At -23.5 dB it still finds the burst, but the CRC fails and it prints no text; at -30 dB it
+finds nothing. (Times are left out above.) Give it noise levels of your own as arguments.
+
+| Block | What it does here | Use it when | You do not need it when |
+|---|---|---|---|
+| `dsp::caf` | Finds 128 known symbols (8192 samples) among 20000 start times and +-500 Hz; gives time, frequency, phase, amplitude and noise | You know a stretch of the signal but not when it arrives or how far off its carrier is | Time and frequency are already known to a fraction of a chip and of 1 / duration: start the despreader there |
+| `dsp::despread` | Turns every 64 samples into one soft value, and follows the carrier and the clock | Each symbol is a known chip sequence, and the signal lasts long enough for phase or timing to drift | The signal is one known waveform and nothing else: the search has already given its amplitude |
+| `dsp::turbo` | Turns 1548 soft values, one in seven with the wrong sign, into 488 correct bits, or says it cannot | The sender used such a code, and errors must be repaired without asking again | The data is not turbo coded, or symbols are strong enough to use the despreader's hard bits |
+
+**Sensitivity**, from `dsp_example_receiver --sweep 1000 ...`, 1000 bursts per line, in percent.
+SNR is per sample over the full 1 MHz; add 18 dB for a symbol of 64 samples, 23 dB for Eb/N0.
+"Decoder alone" gets the same blocks at the same SNR with perfect timing, phase and scale.
+
+| SNR | found | coded bits wrong | text received | decoder alone |
+|---|---|---|---|---|
+| -19 dB | 100 | 12.5 | 100 | 100 |
+| -20 dB | 100 | 15.5 | 99.7 | 100 |
+| -20.5 dB | 100 | 17.3 | 97.6 | 100 |
+| -21 dB | 100 | 19.4 | 83.6 | 99.9 |
+| -21.5 dB | 100 | 21.6 | 47.3 | 100 |
+| -22 dB | 99.7 | 24.1 | 12.5 | 97.5 |
+| -23 dB | 96.5 | 29.8 | 0 | 18.9 |
+| -24 dB | 77.2 | 34.5 | 0 | 0 |
+| -25 dB | 50.6 | 38.9 | 0 | 0 |
+
+- No wrong text was ever accepted, and 3000 recordings with practically no signal
+  (-60 dB) gave no false find at the example's 14 dB threshold. At 13 dB there were 16.
+- Tracking costs about 1.5 dB: the receiver needs -20.5 dB for what the decoder alone does at
+  -22. Symbols this weak make noisy loops, so the example's are narrow, and its
+  `timing_error_scale` is four times the strong-signal value. With the usual value the loop
+  never noticed the clock error, and only 29 % of texts came through at -20 dB.
+- The search has 2 to 3 dB to spare. A training stretch of half the length would cost it 3 dB.
+
+**Speed.** One thread, from the benchmarks in the CI run of 2026-12-25 (one run each on shared
+virtual machines whose load is not known):
+
+| | x86-64, AVX2 (Xeon 6973P-C) | AArch64 (Neoverse N2) |
+|---|---|---|
+| Search, 16384-sample reference, 4000 delays, 1 kHz: signal at centre / at the edge / none | 0.29 / 1.6 / 1.4 ms | 0.47 / 2.5 / 2.4 ms |
+| Despread `int16`, 3 lags, both loops | 0.99 ns per sample | 2.2 ns per sample |
+| Turbo, 512 bits, log-MAP, 8 full iterations | 1.9 Mbit/s | 1.4 Mbit/s |
+
+The example prints the time of each stage. It has not been timed on a quiet machine; on a
+desktop i9-13900 with more work queued than it has cores (load 45 on 32 threads) the median
+for one -20 dB recording was 12 ms to find, 0.9 ms to despread and 0.14 ms to decode, and
+20 ms to search the whole window in vain. Take these as upper bounds. The burst itself lasts
+107 ms. The search dominates, so narrow its window with whatever you know.
 
 ## Choosing an implementation at run time
 
