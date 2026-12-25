@@ -12,3 +12,14 @@ if(DSP_BUILD_TESTS)
     add_test(NAME example.${example} COMMAND dsp_example_${example})
   endforeach()
 endif()
+
+# A GPS L1 receiver on made-up signals (and on recordings from a real front end).
+add_executable(dsp_example_gps gps/gps.cpp)
+target_compile_features(dsp_example_gps PRIVATE cxx_std_17)
+target_link_libraries(dsp_example_gps PRIVATE dsp::caf dsp::despread)
+if(DSP_BUILD_TESTS)
+  add_test(NAME example.gps COMMAND dsp_example_gps --quiet)
+  add_test(NAME example.gps.2bit COMMAND dsp_example_gps --bits 2 --seed 2 --quiet)
+  add_test(NAME example.gps.file COMMAND ${CMAKE_COMMAND} -DGPS=$<TARGET_FILE:dsp_example_gps> -DBITS=8
+           -DFILE=${CMAKE_CURRENT_BINARY_DIR}/gps_roundtrip.u8 -P ${CMAKE_CURRENT_SOURCE_DIR}/gps/roundtrip.cmake)
+endif()
