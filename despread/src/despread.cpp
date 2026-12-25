@@ -30,6 +30,7 @@ struct plan::data {
     int lag_min = 0, lag_max = 0;
     carrier_gains carrier;
     double timing = 0;
+    double detector_gain = 1;  // timing_error_scale, or derived from the chips
     kernels k{};
 };
 
@@ -45,6 +46,39 @@ workspace::~workspace() = default;
 workspace::workspace(workspace&&) noexcept = default;
 workspace& workspace::operator=(workspace&&) noexcept = default;
 std::size_t workspace::bytes() const { return data_ ? data_->bytes : 0; }
+
+/// Delay in samples per unit of the normalised early-late difference (|L| - |E|) /
+/// (|L| + |E|) near lock, from the chips themselves. The correlation is linear between
+/// whole-sample lags, so a signal x samples late gives
+///   L = (1 - x) R(d) + x R(d - 1),   E = (1 - x) R(d) + x R(d + 1)
+/// with R the waveform's autocorrelation in samples and d the early-late distance, and
+/// the difference is x (R(d - 1) - R(d + 1)) / (2 R(d)) for small x. With chips held two
+/// samples, d = 1 and an uncorrelated code that is x: gain 1; held p samples, p - d. A
+/// code correlated one chip away by rho moves it by (1 + rho) / (1 - rho) at p = 2: up
+/// to 14 % for GPS C/A codes. Averaged
+/// over the sequences, cyclically (a sequence repeats, or its neighbours are like it).
+/// Where R(d) is small (one sample per chip, d = 1) the difference saturates instead
+/// and the gain stays 1.
+static double detector_gain(const plan::data& d, int late, int early) {
+    if (late != -early || late <= 0) return 1;
+    const std::size_t n = d.length, count = d.scale.size();
+    const auto autocorr = [&](std::size_t s, int k) {
+        const float* re = d.rr.data() + s * n;
+        const float* im = d.ri.data() + s * n;
+        double sum = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const std::size_t j = (i + std::size_t(k)) % n;
+            sum += double(re[i]) * re[j] + double(im[i]) * im[j];
+        }
+        return sum * double(d.scale[s]);
+    };
+    double at = 0, inner = 0, outer = 0;
+    for (std::size_t s = 0; s < count; ++s)
+        at += autocorr(s, late), inner += autocorr(s, late - 1), outer += autocorr(s, late + 1);
+    at /= double(count), inner /= double(count), outer /= double(count);
+    if (!(at > 0.25) || !(inner - outer > 0.05)) return 1;
+    return std::clamp(2 * at / (inner - outer), 0.5, 2.0);
+}
 
 expected<plan> plan::prepare(const config& c) {
     const auto begin = run_control::clock::now();
@@ -62,6 +96,7 @@ expected<plan> plan::prepare(const config& c) {
     if (c.carrier_damping < 0.1 || c.carrier_damping > 10) return bad("carrier_damping");
     if (c.timing_bandwidth < 0 || c.timing_bandwidth > 0.5) return bad("timing_bandwidth");
     if (c.timing_error_clamp < 0) return bad("timing_error_clamp");
+    if (c.timing_error_scale < 0) return bad("timing_error_scale");
     if (c.adjust_threshold <= 0.5) return bad("adjust_threshold");
     if (c.adjust_debounce < 1) return bad("adjust_debounce");
     if (!(c.soft_scale > 0)) return bad("soft_scale");
@@ -114,11 +149,14 @@ expected<plan> plan::prepare(const config& c) {
     }
     d->carrier = carrier_gains::design(c.carrier_bandwidth, c.carrier_damping);
     d->timing = timing_gain(c.timing_bandwidth);
+    d->detector_gain = c.timing_error_scale > 0 ? c.timing_error_scale
+                     : c.timing_bandwidth > 0 ? detector_gain(*d, c.late_lag, c.early_lag) : 1;
     d->c.chips = {}, d->c.regions = {};
     plan_info& i = d->info;
     i.simd = resolve(c.simd);
     d->k = select_kernels(i.simd);
     i.symbols = symbols, i.bits = bits, i.samples_per_symbol = per_symbol;
+    i.timing_error_scale = d->detector_gain;
     i.lookahead = std::size_t(d->lag_max), i.lookbehind = std::size_t(-d->lag_min);
     i.plan_bytes = sizeof(data) + bytes_of(d->rr) * 2 + bytes_of(d->scale) + bytes_of(d->regions) +
                    bytes_of(d->region_end) * 2;
@@ -267,7 +305,8 @@ result track(const plan::data& t, const ring_view<T>& x, const state& start, con
             const double l = std::hypot(double(re[t.late]), double(im[t.late]));
             const double difference = e + l > 0 ? (l - e) / (l + e) : 0;
             // The detector sees the delay relative to the current sample pointer.
-            const double seen = std::clamp(difference * c.timing_error_scale, -c.timing_error_clamp, c.timing_error_clamp);
+            const double seen =
+                std::clamp(difference * t.detector_gain, -c.timing_error_clamp, c.timing_error_clamp);
             s.delay += t.timing * (seen - s.delay);
             move = decide_adjustment(s.delay, c.adjust_threshold, c.adjust_debounce, s.pending);
             if (move != 0) {

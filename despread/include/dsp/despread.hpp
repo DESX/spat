@@ -69,12 +69,16 @@ struct config {
     double carrier_damping = 0.7071;
     double timing_bandwidth = 0;      ///< first order, tracks delay
 
-    /// Normalised early-late difference, -1..1, to delay error in samples. Noise in
-    /// the early and late values adds to both and shrinks the difference, so for
-    /// symbols weaker than their noise the scale must grow: the end-to-end example
-    /// needs 4 times the strong-signal value at -2 dB per symbol, and with 1 its loop
-    /// never noticed a 20 ppm clock error.
-    double timing_error_scale = 1;
+    /// Normalised early-late difference, -1..1, to delay error in samples. 0: derived
+    /// from the chips at prepare (plan_info::timing_error_scale gives it), right for
+    /// strong symbols: p - d for chips held p samples and lags d away (for an
+    /// uncorrelated code), corrected for the code's own correlation, which moves it by
+    /// up to 14 % for GPS C/A codes. Noise in the early and late values adds to both and
+    /// shrinks the difference, so for symbols weaker than their noise the scale must
+    /// grow: the end-to-end example needs 4 times the strong-signal value at -2 dB per
+    /// symbol, and with the strong-signal value its loop never noticed a 20 ppm clock
+    /// error.
+    double timing_error_scale = 0;
     double timing_error_clamp = 1;  ///< limit on the scaled error, samples
     /// The sample pointer moves by one when the tracked delay has exceeded this many
     /// samples, with the same sign, for adjust_debounce symbols in a row. More than
@@ -162,6 +166,7 @@ struct plan_info {
     std::size_t samples_per_symbol = 0;
     /// Samples needed beyond the last prompt sample, and before the first.
     std::size_t lookahead = 0, lookbehind = 0;
+    double timing_error_scale = 0;  ///< used: config's, or derived from the chips
     backend simd = backend::automatic;
     std::size_t plan_bytes = 0;
     double prepare_us = 0;

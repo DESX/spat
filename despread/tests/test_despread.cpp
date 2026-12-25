@@ -300,6 +300,58 @@ void test_loop_step() {
         }
 }
 
+/// timing_error_scale = 0 derives the early-late gain from the chips: with chips held
+/// two samples and lags one sample away, (1 + rho) / (1 - rho) for the code's cyclic
+/// correlation rho one chip away; held p samples, lags d away, p - d for a code with
+/// no correlation there.
+void test_detector_gain() {
+    std::mt19937 rng(17);
+    for (int trial = 0; trial < 20; ++trial) {
+        const std::size_t L = 31;
+        std::vector<cf32> chips(L);
+        for (auto& v : chips) v = cf32(rng() & 1 ? 1.f : -1.f, 0);
+        double rho = 0;
+        for (std::size_t i = 0; i < L; ++i) rho += double(chips[i].real()) * chips[(i + 1) % L].real();
+        rho /= double(L);
+        const std::vector<region> rg = {{region::kind::data, 10}};
+        config c;
+        c.chips = chips, c.chips_per_symbol = L, c.samples_per_chip = 2, c.regions = rg;
+        c.lags[0] = -1, c.lags[1] = 0, c.lags[2] = 1, c.lag_count = 3, c.early_lag = -1, c.late_lag = 1;
+        c.timing_bandwidth = 0.01;
+        auto p = plan::prepare(c);
+        CHECK(bool(p));
+        if (!p) continue;
+        const double want = std::clamp((1 + rho) / (1 - rho), 0.5, 2.0);
+        CHECK(std::abs(p->info().timing_error_scale - want) < 1e-9, "rho %.3f: %.4f, want %.4f", rho,
+              p->info().timing_error_scale, want);
+    }
+    // An alternating code is uncorrelated two chips away; held 4 samples, lags 1 and 2.
+    std::vector<cf32> chips(64);
+    for (std::size_t i = 0; i < chips.size(); ++i) chips[i] = cf32(i / 2 % 2 ? 1.f : -1.f, 0);
+    const std::vector<region> rg = {{region::kind::data, 10}};
+    for (int d : {1, 2}) {
+        config c;
+        c.chips = chips, c.chips_per_symbol = 64, c.samples_per_chip = 4, c.regions = rg;
+        c.lags[0] = -d, c.lags[1] = 0, c.lags[2] = d, c.lag_count = 3, c.early_lag = -d, c.late_lag = d;
+        c.timing_bandwidth = 0.01;
+        double rho = 0;  // one chip away, for the check of the formula below
+        for (std::size_t i = 0; i < 64; ++i) rho += double(chips[i].real()) * chips[(i + 1) % 64].real();
+        rho /= 64;
+        // R(k) for k <= 4 samples: (1 - k / 4) + (k / 4) rho.
+        const auto R = [&](int k) { return (1 - k / 4.0) + k / 4.0 * rho; };
+        const double want = std::clamp(2 * R(d) / (R(d - 1) - R(d + 1)), 0.5, 2.0);
+        const auto p = plan::prepare(c);
+        CHECK(p && std::abs(p->info().timing_error_scale - want) < 1e-9, "d %d: %.4f, want %.4f", d,
+              p ? p->info().timing_error_scale : 0., want);
+    }
+    // An explicit scale is used as given.
+    config c;
+    c.chips = chips, c.chips_per_symbol = 64, c.samples_per_chip = 4, c.regions = rg;
+    c.lags[0] = -1, c.lags[1] = 0, c.lags[2] = 1, c.lag_count = 3, c.early_lag = -1, c.late_lag = 1;
+    c.timing_bandwidth = 0.01, c.timing_error_scale = 3;
+    CHECK(plan::prepare(c)->info().timing_error_scale == 3);
+}
+
 void test_carrier() {
     std::mt19937 rng(6);
     for (auto mod : {modulation::bpsk, modulation::qpsk}) {
@@ -587,7 +639,7 @@ void test_concurrency() {
 
 int main(int argc, char** argv) {
     return run_cases(argc, argv, {{"kernels", test_kernels}, {"loops", test_loops}, {"noiseless", test_noiseless},
-        {"backends", test_backends}, {"wrap", test_wrap}, {"carrier", test_carrier}, {"loop_step", test_loop_step}, {"timing", test_timing},
+        {"backends", test_backends}, {"wrap", test_wrap}, {"carrier", test_carrier}, {"loop_step", test_loop_step}, {"detector_gain", test_detector_gain}, {"timing", test_timing},
         {"regions", test_regions}, {"resume", test_resume}, {"quality", test_quality}, {"arguments", test_arguments},
         {"control", test_control}, {"allocation", test_allocation}, {"concurrency", test_concurrency}});
 }

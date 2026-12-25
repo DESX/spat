@@ -117,8 +117,9 @@ public:
         const auto bits = ca_code(prn);
         std::vector<dsp::cf32> chips(code_length);
         for (int i = 0; i < code_length; ++i) chips[std::size_t(i)] = bits[std::size_t(i)] ? -1.f : 1.f;
-        // (|L| - |E|) / (|L| + |E|) = x (1 - rho_1) / (1 + rho_1) for this code (code_shape).
-        const double scale = (1 + shape_.rho1()) / (1 - shape_.rho1());
+        // (|L| - |E|) / (|L| + |E|) = x (1 - rho_1) / (1 + rho_1) for this code (code_shape);
+        // with timing_error_scale 0 the despreader derives that gain from the chips.
+        const double scale = 0;
         const bool own = s.code == code_loop::despreader;
         wide_ = make_plan(chips, s.wide_carrier, own ? s.wide_timing : 0, scale);
         narrow_ = make_plan(chips, s.narrow_carrier, own ? s.narrow_timing : 0, scale);
@@ -355,7 +356,7 @@ private:
         c.lags[0] = -1, c.lags[1] = 0, c.lags[2] = 1, c.lag_count = 3;
         c.early_lag = -1, c.late_lag = 1;
         c.carrier_bandwidth = carrier, c.timing_bandwidth = timing;
-        c.timing_error_scale = scale;  // about 1: chips of 2 samples, early and late 1 sample away
+        c.timing_error_scale = scale;  // 0: from the chips, (1 + rho_1) / (1 - rho_1) here
         auto p = ds::plan::prepare(c);
         if (!p) {
             std::printf("despread plan: %s\n", p.message());
