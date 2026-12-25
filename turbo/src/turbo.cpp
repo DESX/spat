@@ -218,6 +218,7 @@ public:
     /// Sort the metrics into streams, with the sign of hypothesis h applied on the way.
     template <class T>
     status load(const ring_view<T>& x, std::uint32_t h, bool& silent) {
+        level_known_[0] = level_known_[1] = false;
         std::fill(s_.systematic.begin(), s_.systematic.end(), R(0));
         for (int e = 0; e < 2; ++e) {
             std::fill(s_.tail[e].begin(), s_.tail[e].end(), R(0));
@@ -322,7 +323,13 @@ private:
         for (unsigned j = 0; j < p_.code[e].parities; ++j) a.parity[j] = s_.parity[e][j].data();
         a.posterior = forward_only ? nullptr : s_.posterior.data();
         a.alpha = s_.alpha.data();
-        if constexpr (std::is_same_v<R, float>) return p_.simd[e](a);
+        if constexpr (std::is_same_v<R, float>) {
+            if (p_.c.fixed_point) {  // the parities' level is the same every iteration
+                if (!level_known_[e]) parity_stats(p_.code[e], steps, a.parity, level_[e]), level_known_[e] = true;
+                a.parity_level = level_[e];
+            }
+            return p_.simd[e](a);
+        }
         else return siso_scalar(a);
     }
 
@@ -353,6 +360,8 @@ private:
     scratch<R>& s_;
     workspace::data& ws_;
     std::size_t n_;
+    float level_[2][2] = {};  // parity_stats of each code's parities, since the last load
+    bool level_known_[2] = {};
 };
 
 template <class R, class T>

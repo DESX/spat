@@ -48,6 +48,9 @@ struct siso_args {
     const R* parity[max_parity];
     R* posterior;            // info_steps log-likelihood ratios, positive = 0
     R* alpha;                // scratch, (steps + 1) * states
+    /// For the 16-bit pass, optional: the parities' clip limit and largest magnitude
+    /// (parity_stats); they do not change between iterations. Null = compute.
+    const float* parity_level = nullptr;
 };
 /// Returns the metric of the best path if posterior is null (forward pass only).
 template <class R>
@@ -61,5 +64,8 @@ siso_fn<float> siso_simd(std::size_t states);
 /// Max-log in 16-bit metrics; null unless 8 states, a 128-bit integer unit and (on
 /// AArch64) at most two parity bits.
 siso_fn<float> siso_i16(const trellis& t);
+/// For siso_args::parity_level: out[0] the clip limit the parities set (0 if they are
+/// all zero, when the systematic inputs set it instead), out[1] their largest magnitude.
+void parity_stats(const trellis& t, std::size_t steps, const float* const* parity, float out[2]);
 
 }  // namespace dsp::turbo

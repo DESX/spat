@@ -153,44 +153,44 @@ struct branch_metrics {
 /// (the systematic inputs if there are no parity values), but no more than the
 /// largest input.
 constexpr float clip_ratio = 64;
-float clip_level(const siso_args<float>& a) {
-    const unsigned parities = a.t->parities;
-    const std::size_t N = a.steps;
-    // One pass: largest input, and sum, count and largest of the parity magnitudes
-    // (zeros add nothing to the sum and are only left out of the count).
-    float top = 0;
-    for (std::size_t k = 0; k < N; ++k) top = std::max(top, std::abs(a.input[k]));
+/// The parities' part of clip_level: the limit they set (0 if all are zero) and their
+/// largest magnitude.
+void parity_part(unsigned parities, std::size_t N, const float* const* parity, float out[2]) {
     double sum = 0;
     std::size_t count = 0;
     float parity_top = 0;
     for (unsigned j = 0; j < parities; ++j)
         for (std::size_t k = 0; k < N; ++k) {
-            const float v = std::abs(a.parity[j][k]);
+            const float v = std::abs(parity[j][k]);
             sum += double(v), count += v > 0, parity_top = std::max(parity_top, v);
         }
-    top = std::max(top, parity_top);
-    // The values that set the level: the parities, or without any the systematic inputs.
-    const float* const* from = a.parity;
-    unsigned streams = parities;
-    float from_top = parity_top;
-    if (count == 0) {
-        from = &a.input, streams = 1, from_top = top;
-        for (std::size_t k = 0; k < N; ++k) {
-            const float v = std::abs(a.input[k]);
-            sum += double(v), count += v > 0;
-        }
-        if (count == 0) return top;
-    }
+    out[0] = 0, out[1] = parity_top;
+    if (count == 0) return;
     double limit = clip_ratio * sum / double(count);
-    if (double(from_top) > limit) {  // outliers: again without them
+    if (double(parity_top) > limit) {  // outliers: again without them
         double kept_sum = 0;
         std::size_t kept = 0;
-        for (unsigned j = 0; j < streams; ++j)
+        for (unsigned j = 0; j < parities; ++j)
             for (std::size_t k = 0; k < N; ++k)
-                if (const double v = std::abs(from[j][k]); v > 0 && v <= limit) kept_sum += v, ++kept;
+                if (const double v = std::abs(parity[j][k]); v > 0 && v <= limit) kept_sum += v, ++kept;
         if (kept > 0) limit = clip_ratio * kept_sum / double(kept);
     }
-    return float(std::min<double>(top, limit));
+    out[0] = float(limit);
+}
+
+float clip_level(const siso_args<float>& a) {
+    const std::size_t N = a.steps;
+    float top = 0;
+    for (std::size_t k = 0; k < N; ++k) top = std::max(top, std::abs(a.input[k]));
+    float level[2];
+    if (a.parity_level) level[0] = a.parity_level[0], level[1] = a.parity_level[1];
+    else parity_part(a.t->parities, N, a.parity, level);
+    top = std::max(top, level[1]);
+    if (level[0] > 0) return std::min(top, level[0]);
+    // No parity values: the systematic inputs set the level, the same way.
+    const float* const input[1] = {a.input};
+    parity_part(1, N, input, level);
+    return level[0] > 0 ? std::min(top, level[0]) : top;
 }
 
 float run(const siso_args<float>& a) {
@@ -348,6 +348,10 @@ float run(const siso_args<float>& a) {
 
 }  // namespace
 
+void parity_stats(const trellis& t, std::size_t steps, const float* const* parity, float out[2]) {
+    parity_part(t.parities, steps, parity, out);
+}
+
 siso_fn<float> siso_i16(const trellis& t) {
 #if defined(__aarch64__)
     if (t.parities > 2) return nullptr;  // 16 sums: more than a step's room and one table
@@ -356,6 +360,7 @@ siso_fn<float> siso_i16(const trellis& t) {
 }
 #else
 siso_fn<float> siso_i16(const trellis&) { return nullptr; }
+void parity_stats(const trellis&, std::size_t, const float* const*, float out[2]) { out[0] = out[1] = 0; }
 #endif
 
 }  // namespace dsp::turbo
