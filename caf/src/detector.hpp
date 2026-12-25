@@ -483,7 +483,14 @@ private:
         double tau = r.tau, power = 0;
         surface s;
         if (std::abs(pl_.coupling) > 0.9) walk_ridge(tau, freq);
-        for (int round = 0; round < 8 && !stop_.stop(); ++round) {
+        // Each round moves at most a few lags. A coarse cell far down a ridge needs many
+        // (25 samples took 8 and was reported short of the peak): go on while the power
+        // still rises, and reject a walk that never settles.
+        bool settled = false;
+        double last = -1;
+        for (int round = 0; round < 32 && !stop_.stop(); ++round) {
+            if (round >= 8 && !(power > last * (1 + 1e-6))) break;
+            last = power;
             s = make_surface(std::ptrdiff_t(std::lround(tau)), 0, freq, gap);
             double best = -1, bt = tau, bf = freq;
             // The interpolator is only accurate well inside its support, so stay
@@ -498,8 +505,12 @@ private:
             tau = bt, freq = bf;
             const double ht = std::min(0.5 * gap, 0.2 * pl_.time_res);
             climb(s, tau, freq, power, ht, 0.2 * cell);
-            if (std::abs(tau - s.tau0) <= 2.0 * gap && std::abs(freq - s.freq0) <= 0.9 * cell) break;
+            if (std::abs(tau - s.tau0) <= 2.0 * gap && std::abs(freq - s.freq0) <= 0.9 * cell) {
+                settled = true;
+                break;
+            }
         }
+        if (!settled) return verdict::reject;
         // Lags more than a sample apart hold the signal nearer the interpolator's band
         // edge, where it is least accurate. Finish on unit-spaced lags.
         for (int round = 0; gap > 1 && round < 3 && !stop_.stop(); ++round) {
