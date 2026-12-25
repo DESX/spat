@@ -357,7 +357,14 @@ and was not kept.
 - Test signals are the same on every architecture: each random draw is its own statement,
   since C++ leaves the order of function arguments unspecified (GCC orders them differently on
   x86-64 and AArch64). x86 and ARM runs test the same inputs and should give the same results
-  to rounding. The examples are built and run as tests too.
+  to rounding. The examples are built and run as tests too. Among them, the GPS receiver
+  (`example.gps`, `example.gps.2bit`, `example.gps.file`; examples/gps/README.md) checks the
+  search and the despreader on 60 s of made-up GPS L1 signal from 6 or 7 satellites. Every
+  satellite of 37 dB-Hz or more is found, with no false detections. Tracked C/N0 is within
+  1 dB of theory, including quantisation and the other satellites' share of the noise.
+  The run has no bit errors, no loss of lock, and pseudorange bias and scatter at theory.
+  The 3D error is within three times the prediction from geometry and theory. On
+  20 skies the scatter measured 0.96 of theory and the 3D error 0.98 of its prediction.
 - Search, randomised (`dsp_caf_stress first count`; ctest runs 12 seeds): each seed draws a
   waveform (shaped symbols, full band, sweep), length, windows, signal or none at 21 to 40 dB,
   `int16` or `float`, and a wrap position, then runs every method on every backend. Checks: no

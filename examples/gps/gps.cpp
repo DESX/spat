@@ -272,7 +272,7 @@ int run(const options& o) {
             const double true_delay = n - frac * 2046 + 0.5;
             const double q0 = sky->tau_minus_rx(*truth, n), q1 = sky->tau_minus_rx(*truth, n + 2046);
             const double true_freq = gps::f_l1 * (q1 - q0) / (2046 / fs);
-            const double expect = truth->cn0 + db(rs.coherent_ms * 1e-3) - quant_db - interference_db(a.prn) +
+            const double expect = truth->cn0 + db(double(rs.coherent_ms) * 1e-3) - quant_db - interference_db(a.prn) +
                                   20 * std::log10(search_gain(a.prn, true_delay - std::floor(true_delay)));
             std::printf("  %6.1f  %8.2f %+5.2f (%3.1f sig)  %+8.1f %+5.1f (%3.1f sig)  %d\n", expect, a.delay,
                         a.delay - true_delay, std::abs(a.delay - true_delay) / a.delay_sigma, a.freq_hz,
@@ -301,11 +301,11 @@ int run(const options& o) {
     std::size_t locked_all = 0;
     double track_us = 0, track_symbols = 0;
     for (auto& ch : channels) {
-        double cn0 = 0, gain2 = 0;
+        double cn0 = 0, offset_gain2 = 0;
         std::size_t n = 0;
         for (const auto& s : ch->seconds())
-            if (s.valid && &s != &ch->seconds().front()) cn0 += std::pow(10, s.cn0 / 10), gain2 += s.offset_gain2, ++n;
-        cn0 = n ? db(cn0 / double(n)) : 0, gain2 = n ? gain2 / double(n) : 1;
+            if (s.valid && &s != &ch->seconds().front()) cn0 += std::pow(10, s.cn0 / 10), offset_gain2 += s.offset_gain2, ++n;
+        cn0 = n ? db(cn0 / double(n)) : 0, offset_gain2 = n ? offset_gain2 / double(n) : 1;
         track_us += ch->track_us(), track_symbols += double(ch->symbols());
         locked_all += !ch->lost();
         std::printf("  %3d  %4.1f", ch->prn(), cn0);
@@ -314,7 +314,7 @@ int run(const options& o) {
             for (const auto& s : sky->satellites())
                 if (s.eph.prn == ch->prn()) truth = &s;
         if (truth) {
-            const double expect = truth->cn0 - quant_db - interference_db(ch->prn()) + db(gain2);
+            const double expect = truth->cn0 - quant_db - interference_db(ch->prn()) + db(offset_gain2);
             std::printf("  %5.1f ", expect);
             check(std::abs(cn0 - expect) < 1, "tracked C/N0 within 1 dB of theory");
         }

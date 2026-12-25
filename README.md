@@ -60,6 +60,12 @@ Complete programs for each, with synthetic signals and a check of the answer, ar
 [examples/](examples): `find.cpp`, `despread.cpp` (in two calls, as samples arrive) and
 `decode.cpp`. ctest runs them.
 
+[examples/gps/](examples/gps) is a larger one: a GPS L1 C/A receiver on made-up signals
+(search, tracking, navigation message, position fix), checked step by step against the
+truth and against theory. It also reads recordings from a real RTL-SDR;
+[RECORDING.md](examples/gps/RECORDING.md) covers buying the hardware (under $100) and
+recording.
+
 ### Find a waveform
 
 ```cpp
