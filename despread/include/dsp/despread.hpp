@@ -69,7 +69,11 @@ struct config {
     double carrier_damping = 0.7071;
     double timing_bandwidth = 0;      ///< first order, tracks delay
 
-    /// Normalised early-late difference, -1..1, to delay error in samples.
+    /// Normalised early-late difference, -1..1, to delay error in samples. Noise in
+    /// the early and late values adds to both and shrinks the difference, so for
+    /// symbols weaker than their noise the scale must grow: the end-to-end example
+    /// needs 4 times the strong-signal value at -2 dB per symbol, and with 1 its loop
+    /// never noticed a 20 ppm clock error.
     double timing_error_scale = 1;
     double timing_error_clamp = 1;  ///< limit on the scaled error, samples
     /// The sample pointer moves by one when the tracked delay has exceeded this many
