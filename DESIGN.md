@@ -358,9 +358,30 @@ built without a zero pass, Neoverse V3, one thread, before -> after:
 Searches without a signal do not refine and are unchanged. x86 (AVX2) does the same work
 about three times faster per multiply-accumulate, which is the remaining gap.
 
-The turbo decoder is limited by vector throughput (two 128-bit pipes here); running the
-forward and backward recursions interleaved, as two independent chains, gained nothing on x86
-and was not kept.
+The float turbo decoder is limited by vector throughput (two 128-bit pipes here); running
+its forward and backward recursions interleaved, as two independent chains, gained nothing on
+x86 and was not kept there. The 16-bit pass below does interleave them.
+
+**16-bit max-log (`fixed_point`).** Path metrics in int16, the eight states of an 8-state code
+in one vector, for one or two parity bits per step (three on x86). Per half iteration the
+inputs are scaled so that the level that matters fills the range: clip_ratio (64) times the
+mean non-zero parity magnitude, taken a second time without the values beyond the first
+limit. Larger inputs (a known bit given as a huge metric) are clipped, and what clipping
+removed is added back to their posteriors; scaling by the largest input instead rounded every
+other metric to 0 when one was 3000 times the rest, and all blocks failed. Metrics are
+renormalised every 4 steps and adds saturate; an independent bit-exact test (`turbo.exact`)
+found the pass equal to unbounded integer arithmetic on every 8-state code and lengths 1 to
+700, so nothing saturates in practice. The forward and backward recursions run interleaved,
+each storing half the block, and the outputs are formed while each finishes the other half.
+On NEON a step's 4 or 8 distinct branch-metric sums are computed once and each vector of
+eight is one table lookup.
+
+Accuracy: the same block error rate as float max-log from 40 to 6144 bits; decisions agree on
+all but a few blocks in a thousand at the waterfall, and after one iteration reliabilities
+differ from float by under 1 % of the block's largest. Speed at 6144 bits, rate 1/3 (CI, one
+run each): Neoverse N2 6.0 against 4.2 Mbit/s for float max-log; Neoverse V3 about the same
+as float (3.9 to 4.6 against 4.3, run to run); x86 (Xeon, AVX2) no faster than float. So
+it pays on cores with few or narrow float pipes, and is off by default.
 
 ## Testing
 

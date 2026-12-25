@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 
 #include "dsp/detail/simd.hpp"
 #include "trellis.hpp"
@@ -148,15 +149,44 @@ struct branch_metrics {
     }
 };
 
-float run(const siso_args<float>& a) {
-    const trellis& t = *a.t;
-    // One scale for the whole call: metrics are scale * (float metrics).
+/// Largest input magnitude used: clip_ratio times the mean non-zero parity magnitude
+/// (the systematic inputs if there are no parity values), but no more than the
+/// largest input.
+constexpr float clip_ratio = 64;
+float clip_level(const siso_args<float>& a) {
+    const unsigned parities = a.t->parities;
     float top = 0;
     for (std::size_t k = 0; k < a.steps; ++k) {
         top = std::max(top, std::abs(a.input[k]));
-        for (unsigned j = 0; j < t.parities; ++j) top = std::max(top, std::abs(a.parity[j][k]));
+        for (unsigned j = 0; j < parities; ++j) top = std::max(top, std::abs(a.parity[j][k]));
     }
+    const auto mean_below = [&](const float* x, double limit, double& sum, std::size_t& count) {
+        for (std::size_t k = 0; k < a.steps; ++k)
+            if (const double v = std::abs(x[k]); v > 0 && v <= limit) sum += v, ++count;
+    };
+    double limit = std::numeric_limits<double>::infinity();
+    for (int pass = 0; pass < 2; ++pass) {
+        double sum = 0;
+        std::size_t count = 0;
+        for (unsigned j = 0; j < parities; ++j) mean_below(a.parity[j], limit, sum, count);
+        if (count == 0) mean_below(a.input, limit, sum, count);
+        if (count == 0) break;
+        limit = clip_ratio * sum / double(count);
+    }
+    return float(std::min<double>(top, limit));
+}
+
+float run(const siso_args<float>& a) {
+    const trellis& t = *a.t;
+    // One scale for the whole call: metrics are scale * (float metrics). It comes from
+    // a robust level, not the largest input: one huge metric (a known bit, say) would
+    // otherwise round all the others to 0. Inputs are clipped at clip_ratio times the
+    // mean non-zero parity magnitude (taken again without the values beyond that, so
+    // outliers do not set it); what clipping removes from an input is added back to
+    // its posterior.
+    const float top = clip_level(a);
     const float scale = top > 0 ? full_scale / float(1 + t.parities) / top : 1;
+    const auto clip = [top](float x) { return std::clamp(x, -top, top); };
 
     // Forward: words in order (new state w mod 8 from old state w / 2). Backward: by
     // old state, words 2 s first, then words 2 s + 1.
@@ -187,12 +217,12 @@ float run(const siso_args<float>& a) {
     const unsigned per = forward.per, stride = 1u << per;
     std::size_t done = 0;
     if (per == 2) {  // the common case, eight steps at a time: entries I+P, I-P, P-I, -I-P
-        const float32x4_t h = vdupq_n_f32(half);
+        const float32x4_t h = vdupq_n_f32(half), hi = vdupq_n_f32(top), lo = vdupq_n_f32(-top);
         for (; done + 8 <= N; done += 8) {
-            const auto round8 = [&](const float* x) {
-                return vcombine_s16(vqmovn_s32(vcvtnq_s32_f32(vmulq_f32(vld1q_f32(x), h))),
-                                    vqmovn_s32(vcvtnq_s32_f32(vmulq_f32(vld1q_f32(x + 4), h))));
+            const auto round4 = [&](const float* x) {
+                return vqmovn_s32(vcvtnq_s32_f32(vmulq_f32(vminq_f32(vmaxq_f32(vld1q_f32(x), lo), hi), h)));
             };
+            const auto round8 = [&](const float* x) { return vcombine_s16(round4(x), round4(x + 4)); };
             const int16x8_t i = round8(a.input + done), p = round8(a.parity[0] + done);
             const int16x8_t sum = vaddq_s16(i, p), diff = vsubq_s16(i, p);
             int16x8x4_t e;
@@ -204,7 +234,7 @@ float run(const siso_args<float>& a) {
         float x[1 + max_parity] = {a.input[k]};
         for (unsigned j = 0; j < t.parities; ++j) x[1 + j] = a.parity[j][k];
         std::int16_t v[1 + max_parity];
-        for (unsigned j = 0; j < per; ++j) v[j] = quantise(half * x[j]);
+        for (unsigned j = 0; j < per; ++j) v[j] = quantise(half * clip(x[j]));
         for (unsigned e = 0; e < stride; ++e) {
             int sum = 0;
             for (unsigned j = 0; j < per; ++j) sum += (e >> (per - 1 - j) & 1) ? -v[j] : v[j];
@@ -213,9 +243,9 @@ float run(const siso_args<float>& a) {
     }
 #else
     const unsigned per = forward.per, stride = per;
-    for (std::size_t k = 0; k < N; ++k) q[per * k] = quantise(half * a.input[k]);
+    for (std::size_t k = 0; k < N; ++k) q[per * k] = quantise(half * clip(a.input[k]));
     for (unsigned j = 0; j < t.parities; ++j)
-        for (std::size_t k = 0; k < N; ++k) q[per * k + 1 + j] = quantise(half * a.parity[j][k]);
+        for (std::size_t k = 0; k < N; ++k) q[per * k + 1 + j] = quantise(half * clip(a.parity[j][k]));
     q[per * N] = q[per * N + 1] = 0;
 #endif
     const std::size_t info = a.info_steps;
@@ -280,7 +310,7 @@ float run(const siso_args<float>& a) {
                 const v16 o = max8(pick(word_zero0, floor, c0), pick(word_zero1, floor, c1));
                 int zero, one;
                 hmax2(z, o, zero, one);
-                posterior[k] = float(zero - one) * to_ratio;
+                posterior[k] = float(zero - one) * to_ratio + (a.input[k] - clip(a.input[k]));
             }
             ++k;
         }
@@ -292,7 +322,7 @@ float run(const siso_args<float>& a) {
                 const v16 z = add(from, y0), o = add(from, y1);
                 int zero, one;
                 hmax2(pick(even_zero, z, o), pick(even_zero, o, z), zero, one);
-                posterior[j] = float(zero - one) * to_ratio;
+                posterior[j] = float(zero - one) * to_ratio + (a.input[j] - clip(a.input[j]));
             }
         }
     }

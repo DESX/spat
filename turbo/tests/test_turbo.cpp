@@ -272,6 +272,40 @@ void test_fixed_point() {
                 both, differ, only_float, only_fixed);
     CHECK(both > 200 && only_float + only_fixed <= 6 && differ <= 20);
 
+    // Known bits given as metrics far above the rest (here 10^4 against +-1) must not
+    // set the 16-bit scale: every other metric would round to 0. With a CRC whose
+    // initial value is 0 the all-zero block that then comes out would pass it.
+    {
+        const crc_config zero_start = {16, 0x1021, 0, false, false, 0, true};
+        bench f(1024, rng);
+        f.c.algo = algorithm::max_log, f.c.crc = zero_start;
+        bench g = f;
+        g.c.fixed_point = true;
+        f.prepare(), g.prepare();
+        int wrong[2] = {}, false_accepts[2] = {};
+        for (int known : {1, 16})
+            for (int i = 0; i < 20; ++i) {
+                bits u(1024 - 16);
+                for (auto& b : u) b = rng() & 1;
+                std::fill(u.begin(), u.begin() + known, 0);
+                const std::uint64_t check = compute_crc(u, zero_start);
+                for (int j = 15; j >= 0; --j) u.push_back(check >> j & 1);
+                std::normal_distribution<double> noise;
+                std::vector<float> x;
+                for (auto b : encode(f.c, u)) x.push_back(float((b ? -1 : 1) + 0.5 * noise(rng)));
+                for (int j = 0; j < known; ++j) x[std::size_t(3 * j)] = 1e4f;  // systematic metric of bit j
+                bench* both[2] = {&f, &g};
+                for (int v = 0; v < 2; ++v) {
+                    const result r = both[v]->decode(x);
+                    const bool right = both[v]->accepted == both[v]->payload(u);
+                    wrong[v] += !right, false_accepts[v] += r.classification == verdict::accepted && !right;
+                }
+            }
+        std::printf("  known bits at 1e4: wrong blocks float %d, fixed %d; accepted with wrong bits %d, %d\n", wrong[0],
+                    wrong[1], false_accepts[0], false_accepts[1]);
+        CHECK(wrong[0] == 0 && wrong[1] == 0 && false_accepts[0] == 0 && false_accepts[1] == 0);
+    }
+
     // A 16-state code has no 16-bit path: identical to float.
     bench flt(512, rng);
     flt.c.algo = algorithm::max_log, flt.c.first.memory = flt.c.second.memory = 4;

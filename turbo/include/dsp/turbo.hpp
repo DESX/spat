@@ -82,6 +82,9 @@ enum class convergence {
 struct crc_config {
     unsigned width = 0;  ///< 0 = no CRC; up to 64
     std::uint64_t polynomial = 0;  ///< without the leading term
+    /// With initial and final_xor both 0 an all-zero block passes any CRC; such a block
+    /// is accepted only if at least 70 % of its systematic metrics favour 0 (a sent
+    /// all-zero block decodable at all gives 85 % or more), else it ends crc_failed.
     std::uint64_t initial = 0;
     bool reflect_in = false;  ///< needs a payload of whole bytes
     bool reflect_out = false;
@@ -113,9 +116,11 @@ struct config {
     double metric_scale = 1;
 
     algorithm algo = algorithm::log_map;
-    /// With max_log and 8-state codes on a SIMD backend: path metrics in 16 bits, the
-    /// eight states in one vector. Inputs are scaled per half iteration, so no scale
-    /// needs choosing; see DESIGN.md for speed and error rates. Ignored otherwise.
+    /// With max_log and 8-state codes on a SIMD backend (and on AArch64 at most two
+    /// parity bits per step): path metrics in 16 bits, the eight states in one vector.
+    /// Inputs are scaled per half iteration, so no scale needs choosing. Same error
+    /// rates as float; 1.4 times as fast on Neoverse N2, no faster on x86 or Neoverse
+    /// V3. See DESIGN.md. Ignored otherwise.
     bool fixed_point = false;
     double extrinsic_scale = 0;  ///< 0 = default: 1 for log_map, 0.75 for max_log
     unsigned max_iterations = 8;

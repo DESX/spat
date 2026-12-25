@@ -1,6 +1,8 @@
 // The 16-bit pass against the same integers in unbounded arithmetic: must be equal
 // bit for bit if nothing saturates. Every 8-state code, every length, adversarial inputs.
+#include <algorithm>
 #include <cstdio>
+#include <limits>
 #include <cstdlib>
 #include <cstring>
 #include <random>
@@ -29,26 +31,50 @@ int main() {
             }
             x[j][k] = v;
         }
-        float top = 0; for (auto& a : x) for (float v : a) top = std::max(top, std::abs(v));
-        const float scale = top > 0 ? 4096.f / float(per) / top : 1;
+        // The library's clip level: 64 times the mean non-zero parity magnitude, taken
+        // twice (the second time without values beyond the first limit), the systematic
+        // inputs if there are no parity values, and never more than the largest input.
+        const auto level = [&] {
+            float top = 0; for (auto& a : x) for (float v : a) top = std::max(top, std::abs(v));
+            double limit = std::numeric_limits<double>::infinity();
+            for (int pass = 0; pass < 2; ++pass) {
+                double sum = 0; std::size_t count = 0;
+                const auto add = [&](const std::vector<float>& a) { for (float v : a) if (const double m = std::abs(v); m > 0 && m <= limit) sum += m, ++count; };
+                for (unsigned j = 1; j < per; ++j) add(x[j]);
+                if (count == 0) add(x[0]);
+                if (count == 0) break;
+                limit = 64 * sum / double(count);
+            }
+            return float(std::min<double>(top, limit));
+        };
         // Keep clear of halves: with fused multiply-add the library rounds the exact
         // product, without it the rounded one, and near a half those differ by a unit.
+        // Moving values moves the level, so until it settles.
         static const bool ties = std::getenv("EXACT_TIES") != nullptr;
-        for (auto& a : x) for (float& v : a) {
-            const double u = std::abs(0.5 * double(scale) * double(v)), f = u - std::floor(u);
-            if (!ties && std::abs(f - 0.5) < 1e-3) v *= float((u - 0.01) / u);
+        float top = level(), scale = 1;
+        for (int round = 0; round < 4; ++round) {
+            scale = top > 0 ? 4096.f / float(per) / top : 1;
+            for (auto& a : x) for (float& v : a) {
+                const double u = std::abs(0.5 * double(scale) * double(std::clamp(v, -top, top))), f = u - std::floor(u);
+                if (!ties && std::abs(f - 0.5) < 1e-3 && std::abs(v) < top) v *= float((u - 0.01) / u);
+            }
+            const float again = level();
+            if (again == top) break;
+            top = again;
         }
+        const std::vector<float> raw = x[0];  // the clipped-off part comes back in the posterior
+        for (auto& a : x) for (float& v : a) v = std::clamp(v, -top, top);
         std::vector<std::vector<std::int64_t>> q(per, std::vector<std::int64_t>(N));
         for (unsigned j = 0; j < per; ++j) for (std::size_t k = 0; k < N; ++k) q[j][k] = std::llrint(std::nearbyint(0.5f * scale * x[j][k]));
         plain::code pc{3, c.feedback, {}}; for (unsigned j = 0; j < c.parity_count; ++j) pc.par.push_back(c.parity[j]);
         std::vector<std::int64_t> want; std::int64_t path;
         plain::pass<std::int64_t>(pc, q, info, term, false, want, &path);
         dsp::aligned_vector<float> scratch((N + 1) * 8); std::vector<float> got(info);
-        siso_args<float> a{&t, N, info, term, false, x[0].data(), {}, got.data(), scratch.data()};
+        siso_args<float> a{&t, N, info, term, false, raw.data(), {}, got.data(), scratch.data()};
         for (unsigned j = 1; j < per; ++j) a.parity[j - 1] = x[j].data();
         f(a); ++passes;
         for (std::size_t k = 0; k < info; ++k) {
-            const double w = double(want[k]) / double(scale), e = std::abs(got[k] - w) * double(scale);
+            const double w = double(want[k]) / double(scale) + (double(raw[k]) - double(x[0][k])), e = std::abs(got[k] - w) * double(scale);
             worst = std::max(worst, e);
             if (e > 0.01 + 1e-6 * std::abs(double(want[k]))) { if (bad++ < 5) std::printf("kind %d fb %x par %x n %zu term %d k %zu: %g want %g\n", kind, c.feedback, c.parity[0], info, term, k, got[k] * scale, w * scale); }
         }

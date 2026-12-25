@@ -336,6 +336,17 @@ private:
         }
         g.computed = compute_crc({ws_.bits.data(), payload}, c);
         g.crc_ok = g.received == g.computed;
+        // With initial value and final xor 0 an all-zero block passes any CRC, and a
+        // decoder that has lost its inputs (say, all rounded to 0) produces one. Then it
+        // needs evidence of its own: most systematic metrics must favour 0, as they do
+        // for a sent all-zero block at any SNR the code can decode (85 % or more), not
+        // for other data (half).
+        if (g.crc_ok && g.received == 0 && c.initial == 0 && c.final_xor == 0 &&
+            std::all_of(ws_.bits.begin(), ws_.bits.begin() + std::ptrdiff_t(payload), [](std::uint8_t b) { return b == 0; })) {
+            std::size_t zero = 0, signed_ = 0;
+            for (const R v : s_.systematic) zero += v > 0, signed_ += v != 0;
+            g.crc_ok = signed_ > 0 && double(zero) >= 0.7 * double(signed_);
+        }
     }
 
     const plan::data& p_;
