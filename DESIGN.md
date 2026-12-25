@@ -182,14 +182,21 @@ separate streams to separate workers.
 
 **Reported SNR** is amplitude squared over the variance about it, taken over the despread
 symbols of the call, so it measures what the decisions saw, phase and timing errors included,
-not the channel. The randomised test (600 seeds, 244 clean runs) puts it this far below the
-channel's symbol SNR:
+not the channel. The randomised test (`dsp_despread_stress`, 2400 seeds, 1031 runs clean
+enough to judge for bit errors) puts it this far below the channel's symbol SNR, mean (RMS):
 
-| loops | 10 to 20 dB | 20 to 25 dB | 25 to 31 dB |
-|---|---|---|---|
-| carrier | -0.3 dB | -0.8 dB | -1.4 dB |
-| carrier and timing | | -2.0 dB | -4.4 dB |
-| neither (phase offset stays) | -2.0 dB | -2.8 dB | -7.8 dB |
+| loops | 10 to 15 dB | 15 to 20 dB | 20 to 25 dB | 25 to 30 dB |
+|---|---|---|---|---|
+| carrier | -0.5 (0.6) | -0.7 (0.8) | -0.9 (1.2) | -1.8 (2.3) |
+| carrier and timing | | | -2.2 (2.8) | -4.1 (4.9) |
+| timing only | | | -5.6 (6.4) | -9.5 (10.2) |
+| neither | -2.4 (2.7) | -1.9 (2.4) | -4.6 (5.5) | -8.5 (9.5) |
+
+Without the carrier loop the starting phase error stays, and without the timing loop the
+fractional start offset: those losses are in the figures, as the test prints them.
+On data symbols at low SNR it reads high instead, since the amplitude is taken after hard
+decisions: noise alone reads about -3.4 dB (BPSK) or +2.4 dB (QPSK), and it is accurate from
+about 5 dB (BPSK) or 8 dB (QPSK). Training symbols are close to unbiased. It is no lock test.
 
 What it counts is mostly the starting phase error (the test draws up to 0.2 rad) while the
 loop removes it: with the carrier loop, runs starting within 0.05 rad read 0.25 dB low and

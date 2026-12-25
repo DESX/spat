@@ -131,6 +131,11 @@ struct result {
     /// amplitude^2 / noise_variance: an error-vector ratio of the despread symbols, so
     /// residual phase and timing error count as noise. While a loop pulls in, or with
     /// no carrier loop and a phase offset, it reads below the channel's symbol SNR.
+    /// On data symbols the amplitude is taken after hard decisions, so at low SNR it
+    /// reads high: noise alone reads about -3.4 dB (BPSK) or +2.4 dB (QPSK), and 0 dB
+    /// reads 0.9 dB (BPSK) or 3.4 dB (QPSK); it is within 0.2 dB from about 5 dB (BPSK)
+    /// or 8 dB (QPSK).
+    /// Training symbols are known and read without that bias. Not a lock test.
     float snr_db = 0;
     float phase_lock = 0;      ///< mean cosine of the (data-free) phase error, 1 = locked
     float phase_error_rms = 0; ///< detector output, radians

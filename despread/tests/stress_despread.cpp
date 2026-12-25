@@ -16,8 +16,10 @@
 #include "signal.hpp"
 
 // Reported SNR less the true one, by true SNR from 10 dB in 5 dB steps.
-double snr_err[5] = {}, snr_sq[5] = {};
-std::size_t snr_n[5] = {};
+// Reported SNR less the channel's symbol SNR, by loops (none, timing, carrier, both)
+// and by channel SNR.
+double snr_err[4][5] = {}, snr_sq[4][5] = {};
+std::size_t snr_n[4][5] = {};
 
 using namespace testing;
 using dsp::backend;
@@ -46,6 +48,8 @@ struct trial {
     state start;
     bool as_int = false, judge_errors = false;
     double effective_db = 0;  // symbol SNR less the losses no loop removes
+    double symbol_db = 0;     // the channel's symbol SNR
+    int loops = 0;            // 2 for the carrier loop, + 1 for the timing loop
     std::size_t capacity = 0, offset = 0;
     std::vector<std::size_t> cuts;  // in samples
 };
@@ -147,6 +151,7 @@ trial draw(unsigned seed) {
     const double kept = (carrier ? 1 : qpsk ? std::sin(pi / 4 - phase_error) / std::sin(pi / 4) : std::cos(phase_error)) *
                         (timing ? 1 : 1 - std::abs(s.start - std::round(s.start)) / double(s.per_chip));
     const double effective_db = t.effective_db = symbol_snr_db + 20 * std::log10(kept);
+    t.symbol_db = symbol_snr_db, t.loops = (carrier ? 2 : 0) + (timing ? 1 : 0);
     t.judge_errors = effective_db >= needed && (carrier || s.frequency == 0) && (timing || s.drift == 0) && follows &&
                      t.regions.front().what == region::kind::training;
     t.as_int = rng() % 2;
@@ -227,9 +232,9 @@ void check(unsigned seed, const trial& t, const std::vector<T>& flat, int& bad) 
             EXPECT(errors == 0, "%s: %d bit errors of %zu, snr %.1f lock %.2f", dsp::to_string(b), errors,
                    t.bits.size(), r.snr_db, r.phase_lock);
             if (b == backend::reference) {  // reported SNR against the truth, once per trial
-                const double e = double(r.snr_db) - t.effective_db;
-                const int bin = std::clamp(int((t.effective_db - 10) / 5), 0, 4);
-                snr_err[bin] += e, snr_sq[bin] += e * e, ++snr_n[bin];
+                const double e = double(r.snr_db) - t.symbol_db;
+                const int bin = std::clamp(int((t.symbol_db - 10) / 5), 0, 4);
+                snr_err[t.loops][bin] += e, snr_sq[t.loops][bin] += e * e, ++snr_n[t.loops][bin];
             }
         }
         if (std::getenv("STRESS_VERBOSE") && !want) {
@@ -324,12 +329,15 @@ int main(int argc, char** argv) {
         bad_seeds += bad > 0;
     }
     std::printf("%s: %d of %u seeds failed\n", bad_seeds ? "FAIL" : "ok", bad_seeds, count);
-    // Reported SNR less the true one, on runs judged for bit errors (clean ones).
+    // Reported SNR less the channel's symbol SNR, on runs judged for bit errors (clean
+    // ones), by the loops that ran.
     const char* const bins[] = {"< 15", "15-20", "20-25", "25-30", ">= 30"};
-    for (int k = 0; k < 5; ++k)
-        if (snr_n[k])
-            std::printf("snr %s dB: %zu runs, reported minus true %.2f mean, %.2f rms dB\n",
-                        bins[k], snr_n[k],
-                        snr_err[k] / double(snr_n[k]), std::sqrt(snr_sq[k] / double(snr_n[k])));
+    const char* const loops[] = {"no loops", "timing loop", "carrier loop", "both loops"};
+    for (int j = 0; j < 4; ++j)
+        for (int k = 0; k < 5; ++k)
+            if (snr_n[j][k])
+                std::printf("snr %s, channel %s dB: %zu runs, reported minus channel %.2f mean, %.2f rms dB\n",
+                            loops[j], bins[k], snr_n[j][k], snr_err[j][k] / double(snr_n[j][k]),
+                            std::sqrt(snr_sq[j][k] / double(snr_n[j][k])));
     return bad_seeds ? 1 : 0;
 }
