@@ -514,19 +514,12 @@ private:
         // how much may be attributed to the signal's own sidelobes.
         q.energy = sample_energy(q.delay);
         const double residual = std::max(q.energy - power, 1e-6 * power) / double(pl_.n);
-        if (noise <= 0) {
-            q.noise = residual;
-        } else if (power > std::max(100.0, 4 * threshold_) * residual) {
-            // Far above the threshold the cells hold mostly the signal's own sidelobes,
-            // which the estimate below removes only in part (randomised test: cells at
-            // 1.3 to 16 times the true noise from 21 to 39 dB, the residual within 6 %).
-            // The residual also holds anything else in the samples, so it errs high, not
-            // low. Not within 6 dB of the threshold, where taking the smaller of two
-            // estimates would bias the decision.
-            q.noise = std::min(noise, residual);
-        } else {
-            q.noise = std::max(noise - power * self_noise(q), std::min(noise, residual));
-        }
+        // The residual is the noise of a correlation cell only if the noise is white:
+        // noise confined to the reference's band reads that much lower here (after a
+        // receive filter, by about the samples per symbol), so it is never more than
+        // a floor. Far above the threshold the rows hold some of the signal's own
+        // sidelobes that the subtraction misses, and the SNR then reads low.
+        q.noise = noise > 0 ? std::max(noise - power * self_noise(q), std::min(noise, residual)) : residual;
         q.noise = std::max(q.noise, 1e-12 * power);
         q.snr = power / q.noise;
         if (q.snr < threshold_) return verdict::reject;

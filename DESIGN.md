@@ -71,14 +71,13 @@ sides in step, and by default stops at the first detection. That order is a poli
 **Decision.** A coarse cell can read low because the peak lies between grid points. So the grid
 only nominates: the gate is lowered by the known worst-case loss, and the accept decision is made
 on the exact correlation at the refined peak. Noise is the median level of the rows visited,
-with the row peak left out and the signal's own sidelobes subtracted. More than 20 dB above
-the noise (and 6 dB above the threshold), those sidelobes dominate the rows: the randomised test found them at 1.3 to 16
-times the true noise from 21 to 39 dB, more than the subtraction removes, which made the
-reported SNR 1.3 dB low on average and 3 dB low above 36 dB, and the sigmas too wide. There
-the noise is instead the smaller of that and the power left in the samples once the signal is
-taken out, which was within 6 % of the truth at every SNR. The SNR error over the test fell
-from 2.5 to 0.4 dB RMS. Within 6 dB of the threshold the rows decide alone, since taking the
-smaller of two estimates would bias the decision. Elevated ridges along
+with the row peak left out and the signal's own sidelobes subtracted. The power left in the
+samples once the signal is taken out is only a floor under that: it equals the noise of a
+correlation cell for white noise alone, and noise confined to the reference's band (as after
+a receive filter) reads lower by about the samples per symbol. Far above the threshold the
+rows still hold some of the signal's own sidelobes, so the SNR reads low: on the randomised
+test 1.3 dB on average, 3 dB above 36 dB, and the sigmas are conservative there. (Taking the
+residual instead, tried once, made the SNR 4 to 12 dB high in band-limited noise.) Elevated ridges along
 either axis (impulses, tones) are rejected. A peak outside the window is reported as `widen`;
 so is a detection inside it that lies within the guard distance and 4 frequency cells of a
 peak at least 6 dB stronger just outside, since it is most likely that peak's sidelobe. A
