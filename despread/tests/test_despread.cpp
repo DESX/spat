@@ -419,6 +419,75 @@ void test_timing() {
     }
 }
 
+/// A weak signal (3 dB per symbol) a third of a sample late. Without noise both read it
+/// as their geometry gives (the samples here average the chips: noncoherent 0.22,
+/// coherent 0.36, the prompt itself 8 % down); at 3 dB per symbol the noncoherent
+/// detector is compressed by the noise in |L| and |E|, the coherent one only by its 2 %
+/// of wrong decisions.
+void test_coherent_timing() {
+    std::mt19937 rng(29);
+    double read[2] = {};
+    for (int coherent = 0; coherent < 2; ++coherent) {
+        double sum = 0;
+        int count = 0;
+        for (int trial = 0; trial < 6; ++trial) {
+            signal s = bpsk_signal(rng, 3000);
+            s.start = 20.33;
+            s.noise = s.amplitude * std::sqrt(256.0 / 2);  // symbol SNR 3 dB
+            const auto x = s.render(rng);
+            bench t(s);
+            t.c.timing_bandwidth = 0.005, t.c.timing_error_scale = 0;
+            t.c.adjust_threshold = 2;  // keep the pointer where it is: measure only
+            // One symbol's measurement has about a sample of noise here: a clamp of 1 would
+            // clip it unevenly and bias the mean to 0.2.
+            t.c.timing_error_clamp = 5;
+            if (coherent) t.c.detector = timing_detector::coherent;
+            t.prepare();
+            const result r = t.run(x, start_of(s));
+            CHECK(r.code == status::ok);
+            sum += r.final.delay, ++count;
+        }
+        read[coherent] = sum / count;
+    }
+    std::printf("  0.33 samples late at 3 dB per symbol: noncoherent reads %.3f, coherent %.3f\n", read[0], read[1]);
+    CHECK(read[1] > 0.30 && read[1] < 0.38 && read[0] < 0.6 * read[1], "%.3f %.3f", read[0], read[1]);
+}
+
+/// state::delay_rate: with the timing loop off it alone follows a drifting code; with
+/// the loop on it removes the loop's lag behind the ramp.
+void test_aiding() {
+    std::mt19937 rng(31);
+    const double drift = 4e-5, per_symbol = drift * 256, total = drift * 2000 * 256;
+    double lag[2] = {}, alone = 0;
+    const int renders = 8;
+    for (int k = 0; k < renders; ++k) {
+        signal s = bpsk_signal(rng, 2000);
+        s.drift = drift, s.noise = 3000, s.tail = 200;
+        const auto x = s.render(rng);
+        for (int loop = 0; loop < 2; ++loop)
+            for (int aided = 0; aided < 2; ++aided) {
+                if (!loop && !aided) continue;
+                bench t(s);
+                t.c.timing_bandwidth = loop ? 0.02 : 0;
+                t.prepare();
+                state st = start_of(s);
+                if (aided) st.delay_rate = drift;
+                const result r = t.run(x, st);
+                long sum = 0;
+                for (std::size_t i = 0; i < r.adjustments; ++i) sum += t.moves[i].samples;
+                // With aiding the final delay is already the next symbol's prediction.
+                const double error = double(sum) + r.final.delay - total - (aided ? per_symbol : 0);
+                CHECK(r.code == status::ok && bit_errors(s, t.hard) == 0 && r.final.delay_rate == (aided ? drift : 0),
+                      "loop %d aided %d", loop, aided);
+                (loop ? lag[aided] : alone) += error / renders;
+            }
+    }
+    std::printf("  ramp of %.4f samples per symbol: loop lags %.3f, with aiding %.3f, aiding alone %.3f\n", per_symbol,
+                lag[0], lag[1], alone);
+    CHECK(std::abs(alone) < 0.03 && std::abs(lag[1]) < 0.03 && std::abs(lag[0]) > 3 * std::abs(lag[1]), "%.3f %.3f %.3f",
+          lag[0], lag[1], alone);
+}
+
 void test_regions() {
     std::mt19937 rng(8);
     signal s = bpsk_signal(rng, 300);
@@ -639,7 +708,7 @@ void test_concurrency() {
 
 int main(int argc, char** argv) {
     return run_cases(argc, argv, {{"kernels", test_kernels}, {"loops", test_loops}, {"noiseless", test_noiseless},
-        {"backends", test_backends}, {"wrap", test_wrap}, {"carrier", test_carrier}, {"loop_step", test_loop_step}, {"detector_gain", test_detector_gain}, {"timing", test_timing},
+        {"backends", test_backends}, {"wrap", test_wrap}, {"carrier", test_carrier}, {"loop_step", test_loop_step}, {"detector_gain", test_detector_gain}, {"coherent_timing", test_coherent_timing}, {"aiding", test_aiding}, {"timing", test_timing},
         {"regions", test_regions}, {"resume", test_resume}, {"quality", test_quality}, {"arguments", test_arguments},
         {"control", test_control}, {"allocation", test_allocation}, {"concurrency", test_concurrency}});
 }

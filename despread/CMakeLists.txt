@@ -3,7 +3,7 @@ dsp_module(despread)
 dsp_avx2_sources(despread src/kernels_avx2.cpp)
 target_link_libraries(dsp_despread PUBLIC dsp::core)
 if(DSP_BUILD_TESTS)
-  dsp_tests(despread tests/test_despread.cpp kernels loops noiseless backends wrap carrier loop_step detector_gain timing
+  dsp_tests(despread tests/test_despread.cpp kernels loops noiseless backends wrap carrier loop_step detector_gain coherent_timing aiding timing
             regions resume quality arguments control allocation concurrency)
   dsp_stress(despread tests/stress_despread.cpp 12)
 endif()

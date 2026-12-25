@@ -128,6 +128,8 @@ trial draw(unsigned seed) {
         // Half the runs derive the scale from the chips (per_chip - d, corrected for
         // the code's own correlation).
         c.timing_error_scale = rng() % 2 ? double(s.per_chip) - d : 0;
+        // Half the runs with the carrier loop use the coherent detector.
+        if (carrier && rng() % 2) c.detector = timing_detector::coherent;
     }
     c.soft_scale = float(uniform(rng, 0.1, 4));
     c.soft_polarity = rng() % 2 ? polarity::positive_is_one : polarity::positive_is_zero;

@@ -180,6 +180,21 @@ the upper limit of what converting inside the kernel could win back.
 Tracking is a feedback loop from symbol to symbol, so one run is not split over cores. Give
 separate streams to separate workers.
 
+**Timing.** The correlation is linear between whole-sample lags, so a signal x samples late
+gives a normalised early-late difference (|L| - |E|) / (|L| + |E|) of x (R(d-1) - R(d+1)) /
+(2 R(d)), R the sampled waveform's autocorrelation and d the early-late distance; prepare
+derives the gain from the chips (`timing_error_scale = 0`). It is p - d for chips of p
+samples and an uncorrelated code, and moves by (1 + rho) / (1 - rho) for a code correlated
+rho one chip away: up to 14 % for GPS C/A codes. That detector needs no phase lock, but noise
+in |L| and |E| compresses it: a third of a sample read as 0.09 at 3 dB per symbol, and a GPS
+loop lost weak satellites whose code drifted slowly. `timing_detector::coherent` projects
+L - E on the decided symbol and divides by the running amplitude; noise enters with mean
+zero, and the same case reads 0.33 (its 2 % of wrong decisions cost a few percent). One
+symbol's error is then noisy, and `timing_error_clamp` must stay above that noise (a limit
+of 1 cost a third of the delay there). `state::delay_rate` aids the loop: added after each
+update, it predicts the next symbol, which leaves a first-order loop no lag behind a ramp
+(0.14 samples without it in the test).
+
 **Reported SNR** is amplitude squared over the variance about it, taken over the despread
 symbols of the call, so it measures what the decisions saw, phase and timing errors included,
 not the channel. The randomised test (`dsp_despread_stress`, 2400 seeds, 1031 runs clean

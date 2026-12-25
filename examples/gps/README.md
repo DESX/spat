@@ -115,7 +115,11 @@ Cortex-A72 core only if it were about six times slower per sample than this x86 
 
 ## What this found about the library
 
-These go to the spat tab. The example works around them and leaves the library as it is.
+The library has since taken up the first three: `timing_detector::coherent` keeps the
+detector's gain on weak signals (with it, `--code-loop despreader` holds every satellite of
+`--seed 8`, 2.01 m against 2.05 m predicted), `timing_error_scale = 0` derives the gain from
+the chips, and `state::delay_rate` is the aiding input. The example uses the first two; its
+own code loop still writes `state.delay` between calls. As found:
 
 1. **The despreader's timing loop loses weak satellites whose code drifts slowly**
    (`--code-loop despreader` shows it, for example on `--seed 8`: PRN 29 at 39 dB-Hz with

@@ -31,6 +31,7 @@ struct plan::data {
     carrier_gains carrier;
     double timing = 0;
     double detector_gain = 1;  // timing_error_scale, or derived from the chips
+    double coherent_gain = 1;  // the same for the coherent detector: 1 / (R(d - 1) - R(d + 1))
     kernels k{};
 };
 
@@ -59,25 +60,45 @@ std::size_t workspace::bytes() const { return data_ ? data_->bytes : 0; }
 /// over the sequences, cyclically (a sequence repeats, or its neighbours are like it).
 /// Where R(d) is small (one sample per chip, d = 1) the difference saturates instead
 /// and the gain stays 1.
-static double detector_gain(const plan::data& d, int late, int early) {
-    if (late != -early || late <= 0) return 1;
+/// R(d), R(d - 1) and R(d + 1) of the sampled waveform over its energy, cyclically,
+/// averaged over the sequences.
+/// Share of each symbol taken into the running amplitude of the coherent detector.
+constexpr double amplitude_gain = 1.0 / 32;
+
+static void autocorrelations(const plan::data& d, int lag, double r[3]) {
     const std::size_t n = d.length, count = d.scale.size();
-    const auto autocorr = [&](std::size_t s, int k) {
+    r[0] = r[1] = r[2] = 0;
+    for (std::size_t s = 0; s < count; ++s) {
         const float* re = d.rr.data() + s * n;
         const float* im = d.ri.data() + s * n;
-        double sum = 0;
-        for (std::size_t i = 0; i < n; ++i) {
-            const std::size_t j = (i + std::size_t(k)) % n;
-            sum += double(re[i]) * re[j] + double(im[i]) * im[j];
+        for (int k = 0; k < 3; ++k) {
+            const std::size_t shift = std::size_t(lag + (k == 0 ? 0 : k == 1 ? -1 : 1)) % n;
+            double sum = 0;
+            for (std::size_t i = 0; i < n; ++i) {
+                const std::size_t j = (i + shift) % n;
+                sum += double(re[i]) * re[j] + double(im[i]) * im[j];
+            }
+            r[k] += sum * double(d.scale[s]) / double(count);
         }
-        return sum * double(d.scale[s]);
-    };
-    double at = 0, inner = 0, outer = 0;
-    for (std::size_t s = 0; s < count; ++s)
-        at += autocorr(s, late), inner += autocorr(s, late - 1), outer += autocorr(s, late + 1);
-    at /= double(count), inner /= double(count), outer /= double(count);
+    }
+}
+
+static double detector_gain(const plan::data& d, int late, int early) {
+    if (late != -early || late <= 0) return 1;
+    double r[3];
+    autocorrelations(d, late, r);
+    const double at = r[0], inner = r[1], outer = r[2];
     if (!(at > 0.25) || !(inner - outer > 0.05)) return 1;
     return std::clamp(2 * at / (inner - outer), 0.5, 2.0);
+}
+
+/// The coherent detector gives x (R(d - 1) - R(d + 1)) for a signal x samples late.
+static double coherent_gain(const plan::data& d, int late, int early) {
+    if (late != -early || late <= 0) return 1;
+    double r[3];
+    autocorrelations(d, late, r);
+    const double slope = r[1] - r[2];
+    return slope > 0.05 ? 1 / slope : 1;
 }
 
 expected<plan> plan::prepare(const config& c) {
@@ -151,6 +172,8 @@ expected<plan> plan::prepare(const config& c) {
     d->timing = timing_gain(c.timing_bandwidth);
     d->detector_gain = c.timing_error_scale > 0 ? c.timing_error_scale
                      : c.timing_bandwidth > 0 ? detector_gain(*d, c.late_lag, c.early_lag) : 1;
+    if (c.timing_bandwidth > 0 && c.detector == timing_detector::coherent)
+        d->coherent_gain = c.timing_error_scale > 0 ? c.timing_error_scale : coherent_gain(*d, c.late_lag, c.early_lag);
     d->c.chips = {}, d->c.regions = {};
     plan_info& i = d->info;
     i.simd = resolve(c.simd);
@@ -266,11 +289,13 @@ result track(const plan::data& t, const ring_view<T>& x, const state& start, con
         // Remove the data by hard decision; `along` is the component in the decided
         // direction, `across` the one at right angles.
         double along = yr, across = yi;
+        double dir_r = 1, dir_i = 0;  // the decided symbol, unit size
         if (data) {
             if (c.mod == modulation::bpsk) {
-                if (yr < 0) along = -yr, across = -yi;
+                if (yr < 0) along = -yr, across = -yi, dir_r = -1;
             } else {
                 const double a = yr < 0 ? -1 : 1, b = yi < 0 ? -1 : 1, h = 0.70710678118654752;
+                dir_r = h * a, dir_i = h * b;
                 along = h * (a * yr + b * yi);
                 across = h * (a * yi - b * yr);
             }
@@ -300,14 +325,38 @@ result track(const plan::data& t, const ring_view<T>& x, const state& start, con
         // Timing: early-late amplitude difference. A late signal has the larger late
         // correlation, giving a positive delay.
         int move = 0;
+        // Aiding without the timing loop: the delay the caller expects over the symbol.
+        if (s.delay_rate != 0 && t.timing <= 0) {
+            s.delay += s.delay_rate * double(length);
+            {
+                move = decide_adjustment(s.delay, c.adjust_threshold, c.adjust_debounce, s.pending);
+                if (move != 0) {
+                    s.delay -= move;
+                    if (r.adjustments < out.adjustments.size)
+                        out.adjustments[r.adjustments] = {std::uint32_t(s.symbol), move};
+                    ++r.adjustments;
+                }
+            }
+        }
         if (t.timing > 0) {
-            const double e = std::hypot(double(re[t.early]), double(im[t.early]));
-            const double l = std::hypot(double(re[t.late]), double(im[t.late]));
-            const double difference = e + l > 0 ? (l - e) / (l + e) : 0;
+            double measured = 0;
+            if (c.detector == timing_detector::coherent) {
+                // Late minus early in the decided symbol's direction, over the mean
+                // amplitude (which starts from this symbol's).
+                const double dr = double(re[t.late]) - re[t.early], di = double(im[t.late]) - im[t.early];
+                s.amplitude = s.amplitude > 0 ? s.amplitude + amplitude_gain * (along - s.amplitude) : std::abs(along);
+                measured = s.amplitude > 0 ? (dr * dir_r + di * dir_i) / s.amplitude * t.coherent_gain : 0;
+            } else {
+                const double e = std::hypot(double(re[t.early]), double(im[t.early]));
+                const double l = std::hypot(double(re[t.late]), double(im[t.late]));
+                measured = (e + l > 0 ? (l - e) / (l + e) : 0) * t.detector_gain;
+            }
             // The detector sees the delay relative to the current sample pointer.
-            const double seen =
-                std::clamp(difference * t.detector_gain, -c.timing_error_clamp, c.timing_error_clamp);
+            const double seen = std::clamp(measured, -c.timing_error_clamp, c.timing_error_clamp);
             s.delay += t.timing * (seen - s.delay);
+            // Aiding predicts the next symbol's delay after the update, so the loop is left
+            // with no steady error from a ramp.
+            s.delay += s.delay_rate * double(length);
             move = decide_adjustment(s.delay, c.adjust_threshold, c.adjust_debounce, s.pending);
             if (move != 0) {
                 s.delay -= move;

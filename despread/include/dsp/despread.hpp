@@ -44,6 +44,18 @@ enum class polarity {
 
 constexpr std::size_t max_lags = 8;
 
+/// How the timing loop measures delay.
+enum class timing_detector {
+    /// (|L| - |E|) / (|L| + |E|): needs no phase lock, but noise in |L| and |E| shrinks
+    /// it (to about half at 3 dB per symbol), so weak signals need a larger
+    /// timing_error_scale and still drift away slowly.
+    noncoherent,
+    /// Re((L - E) conj(decision)) over the running mean amplitude: noise enters with
+    /// mean zero, so the gain holds at low SNR. Needs the carrier loop locked (it uses
+    /// the decided symbol on data, the known one on training).
+    coherent,
+};
+
 struct config {
     // ---- sequences
     /// sequence_count sequences of chips_per_symbol complex chips, one after the
@@ -68,6 +80,7 @@ struct config {
     double carrier_bandwidth = 0.01;  ///< second order, tracks phase and frequency
     double carrier_damping = 0.7071;
     double timing_bandwidth = 0;      ///< first order, tracks delay
+    timing_detector detector = timing_detector::noncoherent;
 
     /// Normalised early-late difference, -1..1, to delay error in samples. 0: derived
     /// from the chips at prepare (plan_info::timing_error_scale gives it), right for
@@ -79,7 +92,10 @@ struct config {
     /// symbol, and with the strong-signal value its loop never noticed a 20 ppm clock
     /// error.
     double timing_error_scale = 0;
-    double timing_error_clamp = 1;  ///< limit on the scaled error, samples
+    /// Limit on one symbol's scaled error, samples. It must stay above that error's
+    /// noise, or clipping biases the mean towards 0: at 3 dB per symbol one symbol's
+    /// error has about a sample of noise, and a limit of 1 cost a third of the delay.
+    double timing_error_clamp = 1;
     /// The sample pointer moves by one when the tracked delay has exceeded this many
     /// samples, with the same sign, for adjust_debounce symbols in a row. More than
     /// 0.5, or the pointer would oscillate.
@@ -103,6 +119,12 @@ struct state {
     double frequency = 0;       ///< radians per sample
     double delay = 0;           ///< tracked delay not yet applied, samples
     std::int32_t pending = 0;   ///< signed count of symbols beyond adjust_threshold
+    double amplitude = 0;       ///< running mean of the prompt's in-phase amplitude (coherent timing)
+    /// Aiding, set by the caller: delay gained per sample (e.g. the code Doppler from
+    /// the carrier frequency, frequency / (2 pi f_carrier) times the chip rate ratio).
+    /// Added to the tracked delay every symbol, so the timing loop sees only what is
+    /// left; works with the timing loop off too. Kept as given.
+    double delay_rate = 0;
 };
 
 struct adjustment {

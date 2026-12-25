@@ -357,6 +357,9 @@ private:
         c.early_lag = -1, c.late_lag = 1;
         c.carrier_bandwidth = carrier, c.timing_bandwidth = timing;
         c.timing_error_scale = scale;  // 0: from the chips, (1 + rho_1) / (1 - rho_1) here
+        // The coherent detector keeps its gain on weak satellites, where the noncoherent
+        // one is compressed by noise; one symbol's error is then noisy, so a wide clamp.
+        c.detector = ds::timing_detector::coherent, c.timing_error_clamp = 5;
         auto p = ds::plan::prepare(c);
         if (!p) {
             std::printf("despread plan: %s\n", p.message());
