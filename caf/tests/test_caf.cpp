@@ -503,20 +503,23 @@ void test_options() {
                   std::abs(std::abs(b.amplitude) * 1e6 / std::abs(a.amplitude) - 1) < 1e-3,
               "%s float: %.4f vs %.4f, snr %.3f vs %.3f", name(m), b.delay, a.delay, b.snr_db, a.snr_db);
     }
-    // Two copies of the waveform: the weaker one shows up in the peak ratio.
-    {
-        s.tau = 1900, s.noise_rms = 1500;
+    // Two copies of the waveform: the weaker one shows up in the peak ratio. At 3500 it
+    // is reached only after the list of strongest rows is full, so the list must still
+    // take in a stronger row then. Less noise there: at 20 dB each copy's measured
+    // amplitude varies by about 10%, enough to swap copies 10% apart.
+    for (const double echo : {2100.0, 3500.0}) {
+        s.tau = 1900, s.noise_rms = echo < 3000 ? 1500 : 500;
         auto x = capture(w, n, s, rng);
-        s.tau = 2100, s.noise_rms = 0, s.amplitude *= 0.9;
+        s.tau = echo, s.noise_rms = 0, s.amplitude *= 0.9;
         const auto y = capture(w, n, s, rng);
         s.amplitude /= 0.9;
         for (std::size_t i = 0; i < x.size(); ++i)
             x[i] = {quantise(double(x[i].re) + y[i].re), quantise(double(x[i].im) + y[i].im)};
-        search_request q = request(2000, 1000);
+        search_request q = request(2000, echo < 3000 ? 1000 : 4000);
         q.policy = peak_policy::strongest;
         const auto r = make(ref, 1, config(method::spectral, 0, 0.004))(x, q);
-        CHECK(bool(r) && std::abs(r.delay - 1900) < 2 && (r.flags & flag_ambiguous) && r.peak_ratio > 1, "%.2f at %.1f",
-              r.peak_ratio, r.delay);
+        CHECK(bool(r) && std::abs(r.delay - 1900) < 2 && (r.flags & flag_ambiguous) && r.peak_ratio > 1, "echo %.0f: %.2f at %.1f",
+              echo, r.peak_ratio, r.delay);
     }
     // A frequency window covering much of the band, and a shorter integration.
     s.tau = 130.3, s.freq = 0.21, s.noise_rms = 1500, s.amplitude *= 2;
@@ -592,6 +595,10 @@ void test_arguments() {
     CHECK(plan_code([](auto& c) { c.time_oversample = 0.5; }) == status::invalid_argument);
     CHECK(plan_code([](auto& c) { c.freq_center_hz = INFINITY; }) == status::invalid_argument);
     CHECK(plan_code([](auto& c) { c.threads = 0; }) == status::invalid_argument);
+    // The workspace holds two workers; more threads must be refused, not run past w[1].
+    CHECK(plan_code([](auto& c) { c.threads = 2; }) == status::ok);
+    CHECK(plan_code([](auto& c) { c.threads = 3; }) == status::invalid_argument);
+    CHECK(plan_code([](auto& c) { c.threads = 64; }) == status::invalid_argument);
     CHECK(plan_code([](auto& c) { c.limit.max_bytes = 1000; }) == status::memory_limit);
     if (!available(backend::avx2))
         CHECK(plan_code([](auto& c) { c.simd = backend::avx2; }) == status::invalid_argument);

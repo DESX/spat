@@ -38,6 +38,9 @@ void test_view() {
             const cbuf_view s = v.subview(off, n);
             CHECK(s.size() == n);
             for (std::size_t i = 0; i < n; ++i) CHECK(&s[i] == &v[off + i]);
+            // A range within one piece comes back as one piece, the first.
+            const bool whole = off >= 3 || off + n <= 3;
+            CHECK(whole ? s.second().size == 0 : s.first().size == 3 - off, "subview(%zu, %zu)", off, n);
         }
     CHECK(cbuf_view::from_ring(ring.data(), 10, 0, 10).second().size == 0);
     CHECK(cbuf_view(ring).size() == 10);

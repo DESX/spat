@@ -368,6 +368,19 @@ void test_layouts() {
     const bits block = t.block(rng);
     CHECK(t.decode(transmit(encode(t.c, block), 3, 0.25, rng)).classification == verdict::accepted);
     CHECK(t.accepted == t.payload(block));
+    // ... or only in its own order: then the decoder must de-interleave it.
+    bench v(400, rng);
+    v.c.crc = crc16;
+    v.layout = make_layout(v.c);
+    for (slot& q : v.layout)
+        if (q.what == slot::stream::systematic && q.step < 400) q.what = slot::stream::systematic_interleaved;
+    v.prepare();
+    for (int trial = 0; trial < 2; ++trial) {
+        const bits sent = v.block(rng);
+        const result r = v.decode(transmit(encode(v.c, sent), 4, 1. / 3, rng));
+        CHECK(r.classification == verdict::accepted && v.accepted == v.payload(sent), "interleaved systematic, trial %d",
+              trial);
+    }
 }
 
 template <class T>
@@ -490,6 +503,25 @@ void test_convergence() {
     const auto x = transmit(encode(t.c, block), 3, 1. / 3, rng);
     result r = t.decode(x);
     CHECK(r && r.classification == verdict::converged && r.stable_half_iterations == 3 && r.half_iterations < 10 && t.candidate == block);
+    // Decisions left in the workspace (zeros at first, then an earlier call's) must not
+    // count towards stability: every call on the same input stops where the first did.
+    // On a clean channel, where the first half iteration already decides every bit.
+    const bits zeros(500, 0);
+    for (const bits* sent : {&block, &zeros})
+        for (unsigned stable : {3u, 1u}) {
+            const auto clean = transmit(encode(t.c, *sent), 8, 1. / 3, rng);
+            t.c.stable_count = stable;
+            t.prepare();
+            const result first = t.decode(clean);
+            for (int call = 1; call < 3; ++call) {
+                const result again = t.decode(clean);
+                CHECK(first.half_iterations >= stable + 1 && again.half_iterations == first.half_iterations &&
+                          t.candidate == *sent,
+                      "stable_count %u, call %d: %u then %u half iterations", stable, call, first.half_iterations,
+                      again.half_iterations);
+            }
+        }
+    t.c.stable_count = 3;
     t.c.rule = convergence::none;
     t.prepare();
     r = t.decode(x);
@@ -516,12 +548,14 @@ void test_arguments() {
     CHECK(code([](bench& t) { t.interleaver[3] = t.interleaver[4]; }) == bad);
     CHECK(code([](bench& t) { t.interleaver[3] = 64; }) == bad);
     CHECK(code([](bench& t) { t.c.interleaver = {}; }) == bad);
+    CHECK(code([](bench& t) { t.interleaver.push_back(64), t.c.interleaver = t.interleaver; }) == bad);  // too long
     CHECK(code([](bench& t) { t.c.layout = {}; }) == bad);
     CHECK(code([](bench& t) { t.layout[0].step = 67; }) == bad);
     CHECK(code([](bench& t) { t.layout[1].index = 1; }) == bad);
     CHECK(code([](bench& t) { t.c.first.memory = 7; }) == bad);
     CHECK(code([](bench& t) { t.c.first.feedback = 0b1100; }) == bad);
     CHECK(code([](bench& t) { t.c.second.parity[0] = 0b10011; }) == bad);
+    CHECK(code([](bench& t) { t.c.second.parity[0] = 0; }) == bad);
     CHECK(code([](bench& t) { t.c.metric_scale = 0; }) == bad);
     CHECK(code([](bench& t) { t.c.metric_scale = NAN; }) == bad);
     CHECK(code([](bench& t) { t.c.max_iterations = 0; }) == bad);

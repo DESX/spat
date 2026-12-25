@@ -455,6 +455,9 @@ void test_arguments() {
     const auto bad = status::invalid_argument;
     CHECK(code([](auto&) {}) == status::ok);
     CHECK(code([](auto& c) { c.chips.size -= 1; }) == bad);
+    std::vector<cf32> longer = s.code;
+    longer.push_back(cf32(1, 0));
+    CHECK(code([&](auto& c) { c.chips = longer; }) == bad);
     CHECK(code([](auto& c) { c.samples_per_chip = 0; }) == bad);
     CHECK(code([](auto& c) { c.chips_per_symbol = 0; }) == bad);
     CHECK(code([](auto& c) { c.regions = {}; }) == bad);
@@ -513,6 +516,9 @@ void test_arguments() {
         y[20 + 63 * 4 + 62] = cf32(INFINITY, 0);
         const result r = q.run(y, start_of(odd));
         CHECK(r.code == status::non_finite_input && r.symbols == 4, "%s %zu", to_string(b), r.symbols);
+        y[20 + 63 * 4 + 62] = cf32(0, NAN);  // the imaginary part alone
+        const result i = q.run(y, start_of(odd));
+        CHECK(i.code == status::non_finite_input && i.symbols == 4, "%s imaginary %zu", to_string(b), i.symbols);
     }
 }
 
