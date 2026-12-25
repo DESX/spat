@@ -267,14 +267,17 @@ void test_carrier() {
         t.prepare();
         // Off by 0.4 rad and 0.05 rad per symbol: the loop must remove both.
         const result r = t.run(x, start_of(s, 0.4, 0.05 / 256));
-        CHECK(r.code == status::ok && r.phase_lock > 0.98, "lock %.3f", double(r.phase_lock));
+        // phase_lock is the mean of cos(M e) on data, M = 2 or 4: residual phase noise
+        // costs it M^2 times as much as it costs cos(e).
+        CHECK(r.code == status::ok && r.phase_lock > 0.9, "lock %.3f", double(r.phase_lock));
         CHECK(std::abs(r.final.frequency - s.frequency) < 0.01 / 256, "%g", (r.final.frequency - s.frequency) * 256);
         const double want = s.phase + s.frequency * (double(r.final.sample) - s.start);
         CHECK(std::abs(std::remainder(r.final.phase - want, 2 * pi)) < 0.15);
         // With the loop off the same errors stay.
         t.c.carrier_bandwidth = 0;
         t.prepare();
-        CHECK(t.run(x, start_of(s, 0.4, 0.05 / 256)).phase_lock < 0.95);
+        const double unlocked = t.run(x, start_of(s, 0.4, 0.05 / 256)).phase_lock;
+        CHECK(unlocked < 0.5, "unlocked %.3f", unlocked);
     }
 }
 

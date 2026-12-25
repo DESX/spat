@@ -252,7 +252,10 @@ result track(const plan::data& t, const ring_view<T>& x, const state& start, con
             }
         sum_signal += along;
         sum_power += yr * yr + yi * yi;
-        sum_cos += std::cos(error);
+        // On data the error is taken after the decision, so it lies within half a
+        // decision sector and cos(error) would read 0.64 (BPSK) or 0.90 (QPSK) on noise
+        // alone; cos(M error) over the M points reads 0 there and 1 when locked.
+        sum_cos += std::cos(data ? (c.mod == modulation::bpsk ? 2 : 4) * error : error);
         sum_error2 += error * error;
         ++r.symbols;
 

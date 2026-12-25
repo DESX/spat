@@ -137,7 +137,10 @@ struct result {
     /// or 8 dB (QPSK).
     /// Training symbols are known and read without that bias. Not a lock test.
     float snr_db = 0;
-    float phase_lock = 0;      ///< mean cosine of the (data-free) phase error, 1 = locked
+    /// Mean of cos(M e) for the phase error e after the decision, M = 2 (BPSK) or 4
+    /// (QPSK) on data symbols, 1 on training symbols: 1 = locked, about 0 for noise
+    /// alone or a lost lock.
+    float phase_lock = 0;
     float phase_error_rms = 0; ///< detector output, radians
 
     struct statistics {
