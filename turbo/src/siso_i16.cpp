@@ -155,23 +155,40 @@ struct branch_metrics {
 constexpr float clip_ratio = 64;
 float clip_level(const siso_args<float>& a) {
     const unsigned parities = a.t->parities;
+    const std::size_t N = a.steps;
+    // One pass: largest input, and sum, count and largest of the parity magnitudes
+    // (zeros add nothing to the sum and are only left out of the count).
     float top = 0;
-    for (std::size_t k = 0; k < a.steps; ++k) {
-        top = std::max(top, std::abs(a.input[k]));
-        for (unsigned j = 0; j < parities; ++j) top = std::max(top, std::abs(a.parity[j][k]));
+    for (std::size_t k = 0; k < N; ++k) top = std::max(top, std::abs(a.input[k]));
+    double sum = 0;
+    std::size_t count = 0;
+    float parity_top = 0;
+    for (unsigned j = 0; j < parities; ++j)
+        for (std::size_t k = 0; k < N; ++k) {
+            const float v = std::abs(a.parity[j][k]);
+            sum += double(v), count += v > 0, parity_top = std::max(parity_top, v);
+        }
+    top = std::max(top, parity_top);
+    // The values that set the level: the parities, or without any the systematic inputs.
+    const float* const* from = a.parity;
+    unsigned streams = parities;
+    float from_top = parity_top;
+    if (count == 0) {
+        from = &a.input, streams = 1, from_top = top;
+        for (std::size_t k = 0; k < N; ++k) {
+            const float v = std::abs(a.input[k]);
+            sum += double(v), count += v > 0;
+        }
+        if (count == 0) return top;
     }
-    const auto mean_below = [&](const float* x, double limit, double& sum, std::size_t& count) {
-        for (std::size_t k = 0; k < a.steps; ++k)
-            if (const double v = std::abs(x[k]); v > 0 && v <= limit) sum += v, ++count;
-    };
-    double limit = std::numeric_limits<double>::infinity();
-    for (int pass = 0; pass < 2; ++pass) {
-        double sum = 0;
-        std::size_t count = 0;
-        for (unsigned j = 0; j < parities; ++j) mean_below(a.parity[j], limit, sum, count);
-        if (count == 0) mean_below(a.input, limit, sum, count);
-        if (count == 0) break;
-        limit = clip_ratio * sum / double(count);
+    double limit = clip_ratio * sum / double(count);
+    if (double(from_top) > limit) {  // outliers: again without them
+        double kept_sum = 0;
+        std::size_t kept = 0;
+        for (unsigned j = 0; j < streams; ++j)
+            for (std::size_t k = 0; k < N; ++k)
+                if (const double v = std::abs(from[j][k]); v > 0 && v <= limit) kept_sum += v, ++kept;
+        if (kept > 0) limit = clip_ratio * kept_sum / double(kept);
     }
     return float(std::min<double>(top, limit));
 }
