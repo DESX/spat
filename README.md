@@ -61,6 +61,12 @@ Complete programs for each, with synthetic signals and a check of the answer, ar
 `decode.cpp`. `receiver.cpp` uses all three in a row, see
 [below](#the-three-blocks-together). ctest runs them.
 
+[examples/gps/](examples/gps) is a larger one: a GPS L1 C/A receiver on made-up signals
+(search, tracking, navigation message, position fix), checked step by step against the
+truth and against theory. It also reads real 8-bit I/Q recordings;
+[RECORDING.md](examples/gps/RECORDING.md) covers what the front end needs and how to
+record.
+
 ### Find a waveform
 
 ```cpp
