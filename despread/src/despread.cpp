@@ -277,10 +277,15 @@ result track(const plan::data& t, const ring_view<T>& x, const state& start, con
                 ++r.adjustments;
             }
         }
-        // Carrier: the corrections apply from the start of the next symbol.
+        // Carrier: the corrections apply from the start of the next symbol. The error is
+        // the phase at mid-symbol, so the phase moves over the symbol by the mean of the
+        // old and new frequency; with the old alone the loop's poles move away from the
+        // design (at bandwidth 0.5 and damping 0.3 its noise bandwidth was 4.2 times).
         const double advance = double(length + move);
-        s.phase = wrap_phase(s.phase + s.frequency * advance + t.carrier.phase * error);
-        s.frequency = std::clamp(s.frequency + t.carrier.frequency * error / double(length), -two_pi / 2, two_pi / 2);
+        const double frequency =
+            std::clamp(s.frequency + t.carrier.frequency * error / double(length), -two_pi / 2, two_pi / 2);
+        s.phase = wrap_phase(s.phase + 0.5 * (s.frequency + frequency) * advance + t.carrier.phase * error);
+        s.frequency = frequency;
         s.sample += length + move;
     }
 

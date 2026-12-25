@@ -254,6 +254,52 @@ void test_wrap() {
     wrap_case<cs16>(s, to_int16(x), {32767, -32768});
 }
 
+/// The carrier loop as run() closes it, against the design loop, for a phase step on
+/// clean training symbols: same overshoot and settling time, also at wide bandwidth
+/// and low damping, where advancing the phase with the old frequency alone settled in
+/// 69 symbols instead of 11.
+void test_loop_step() {
+    const std::size_t L = 16;
+    const std::vector<cf32> chips(L, {1, 0});
+    const std::vector<region> rg = {{region::kind::training, 40000}};  // state.symbol counts on
+    std::vector<cf32> x(L, {1, 0});
+    for (double zeta : {0.3, 0.7071})
+        for (double bt : {0.05, 0.2, 0.5}) {
+            config c;
+            c.chips = chips, c.chips_per_symbol = L, c.regions = rg, c.carrier_bandwidth = bt, c.carrier_damping = zeta;
+            auto made = plan::prepare(c);
+            CHECK(bool(made), "damping %.2f BT %.2f: %s", zeta, bt, made.message());
+            if (!made) continue;
+            auto p = *made;
+            auto ws = std::move(*p.make_workspace());
+            state s;
+            s.phase = 0.1;
+            double low = 0;
+            int last = 0;
+            for (int k = 0; k < 3000; ++k) {
+                s.sample = 0;
+                s = p.run(dsp::ring_view<cf32>(x), s, {}, {}, ws).final;
+                // Where the next error is measured: mid-symbol.
+                const double mid = s.phase + s.frequency * (double(L) / 2 - 0.5);
+                low = std::min(low, mid);
+                if (std::abs(mid) > 0.005) last = k;
+            }
+            // The design loop: e is the phase error, w the frequency, per symbol.
+            const double th = bt / (zeta + 1 / (4 * zeta)), d = 1 + 2 * zeta * th + th * th;
+            const double k1 = 4 * zeta * th / d, k2 = 4 * th * th / d;
+            double e = 0.1, w = 0, low_design = 0;
+            int last_design = 0;
+            for (int k = 0; k < 3000; ++k) {
+                w -= k2 * e, e += w - k1 * e;
+                low_design = std::min(low_design, e);
+                if (std::abs(e) > 0.005) last_design = k;
+            }
+            CHECK(std::abs(low - low_design) < 0.01 && std::abs(last - last_design) <= 3,
+                  "damping %.2f BT %.2f: overshoot %.1f%% (design %.1f%%), settles in %d (design %d)", zeta, bt,
+                  -1000 * low, -1000 * low_design, last, last_design);
+        }
+}
+
 void test_carrier() {
     std::mt19937 rng(6);
     for (auto mod : {modulation::bpsk, modulation::qpsk}) {
@@ -535,7 +581,7 @@ void test_concurrency() {
 
 int main(int argc, char** argv) {
     return run_cases(argc, argv, {{"kernels", test_kernels}, {"loops", test_loops}, {"noiseless", test_noiseless},
-        {"backends", test_backends}, {"wrap", test_wrap}, {"carrier", test_carrier}, {"timing", test_timing},
+        {"backends", test_backends}, {"wrap", test_wrap}, {"carrier", test_carrier}, {"loop_step", test_loop_step}, {"timing", test_timing},
         {"regions", test_regions}, {"resume", test_resume}, {"quality", test_quality}, {"arguments", test_arguments},
         {"control", test_control}, {"allocation", test_allocation}, {"concurrency", test_concurrency}});
 }

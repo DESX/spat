@@ -37,7 +37,7 @@ What agrees with the reference backend, as tested:
 |---|---|---|
 | `int16` correlation sums | yes | |
 | search | detection decision on clear signals | estimates within their reported uncertainty |
-| despreading | status, sample adjustments; bits whose soft value is not within 1e-3 of zero | soft values within 2e-4 of the amplitude (or of their rms, if larger) |
+| despreading | status, sample adjustments; bits whose soft value is not within 1e-3 of zero | soft values within 2e-4 of the amplitude (or of their rms, if larger), for symbols up to about 10^6 samples: float partial sums drift to 1.2e-3 at 4 * 10^6 |
 | turbo | status; for blocks both decode, the bits | iteration count within two half iterations; one max-log pass 1e-3; one log-MAP pass 0.02 (LLR units, unit-size inputs); final LLRs 5 % |
 
 A block that does not decode is an exception: the iteration is then chaotic, and float and double
