@@ -67,17 +67,34 @@ with the core, and a caller pinned to one kind can set `how`.
 It works outwards from the centre of the window, both
 sides in step, and by default stops at the first detection. That order is a policy:
 `peak_policy::strongest` visits everything, and can fill a caller's array with the full surface.
+Refinement is bounded: after 64 candidates a side, only those whose coarse value could beat
+the best peak so far, or exceeds every one refined yet, are refined (`flag_capped`). A strong
+sweep across a wide frequency window had sent thousands of its own sidelobes to refinement,
+5 to 8 s for one search.
+
+The reference's mean frequency and bandwidth are taken over one cycle of frequency that
+starts in the emptiest part of its spectrum if the edge at half the sample rate is not empty;
+otherwise a reference tuned near that edge is split between both ends, and its interpolator
+and sigmas come out wrong (24 sigmas of delay error at 0.5 cycles per sample, now 0.9).
 
 **Decision.** A coarse cell can read low because the peak lies between grid points. So the grid
 only nominates: the gate is lowered by the known worst-case loss, and the accept decision is made
 on the exact correlation at the refined peak. Noise is the median level of the rows visited,
-with the row peak left out and the signal's own sidelobes subtracted. The power left in the
-samples once the signal is taken out is only a floor under that: it equals the noise of a
-correlation cell for white noise alone, and noise confined to the reference's band (as after
-a receive filter) reads lower by about the samples per symbol. Far above the threshold the
-rows still hold some of the signal's own sidelobes, so the SNR reads low: on the randomised
-test 1.3 dB on average, 3 dB above 36 dB, and the sigmas are conservative there. (Taking the
-residual instead, tried once, made the SNR 4 to 12 dB high in band-limited noise.) Elevated ridges along
+with the row peak left out and the signal's own sidelobes subtracted. The subtraction may not
+go below the noise the samples themselves show once the fitted signal (the reference at the
+nearest whole delay and its slope, for the fraction) is taken out, weighed as a correlation
+cell sees it: the sum over lags of their autocorrelation times the reference's, out to 3
+resolution cells. The power left over (lag 0 alone) would do only for white noise. Noise
+confined to the reference's band, as after a receive filter, reads lower there by about the
+samples per symbol, and using it made the SNR 4 to 12 dB high and false alarms at 13 dB 45
+times as frequent; the review that found this measured 4.3e-2 per search, against 1.3e-4 now.
+The coarse rows themselves read low in such noise (block sums lose the correlation across
+block edges: 0.94 of the true level at 2 samples per symbol, 0.68 at 12), so within 6 dB of
+the threshold the band estimate overrules them when it is 30 % higher. On the review's cases
+(2 to 12 samples per symbol, 25 dB) the SNR is now within 0.03 dB on average, 0.4 to 0.55 dB
+RMS. Far above the threshold the rows keep some of the signal's own sidelobes, so the SNR
+reads low: 1.3 dB on average over the randomised test, which draws a third of its trials in
+band-limited noise. Elevated ridges along
 either axis (impulses, tones) are rejected. A peak outside the window is reported as `widen`;
 so is a detection inside it that lies within the guard distance and 4 frequency cells of a
 peak at least 6 dB stronger just outside, since it is most likely that peak's sidelobe. A

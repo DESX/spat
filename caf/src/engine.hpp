@@ -25,6 +25,7 @@ constexpr double max_edge_cycles = 0.1845;   // sinc^2 of this is 0.891, a 0.5 d
 constexpr int min_noise_rows = 32;           // rows wanted before any decision
 constexpr std::size_t noise_history = 1024;  // rows in the running noise median
 constexpr std::size_t max_candidates = 16;   // refined per chunk, best first
+constexpr std::size_t max_search_candidates = 64;  // refined per side, then only possible winners
 constexpr double gate_margin = 1.5;          // sigmas, see DESIGN.md
 constexpr int lag_count = 2 * interp_half + 1;
 constexpr std::size_t refine_blocks = 64;    // blocks in the refinement correlator

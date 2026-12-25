@@ -92,6 +92,9 @@ struct scene {
     double tau = 0;         // samples
     double freq = 0;        // cycles per sample
     double phase = 0;       // set by capture()
+    /// If not empty, the noise is white noise through these taps (unit energy), so its
+    /// total power is unchanged and it is confined to their band.
+    std::vector<double> colour;
 };
 
 inline std::vector<dsp::cs16> capture(const waveform& w, std::size_t n, scene& s,
@@ -99,10 +102,23 @@ inline std::vector<dsp::cs16> capture(const waveform& w, std::size_t n, scene& s
     std::normal_distribution<double> g(0, s.noise_rms / std::sqrt(2.0));
     s.phase = double(rng() % 6283) / 1000;
     std::vector<dsp::cs16> out(s.size);
+    std::vector<cd> white;
+    if (!s.colour.empty()) {
+        white.resize(s.size + s.colour.size());
+        for (cd& u : white) {
+            const double re = g(rng);  // apart: argument order is unspecified
+            u = cd(re, g(rng));
+        }
+    }
     for (std::size_t i = 0; i < s.size; ++i) {
         const double t = double(i) - s.tau;
-        const double re = g(rng);  // apart: argument order is unspecified
-        cd v(re, g(rng));
+        cd v;
+        if (s.colour.empty()) {
+            const double re = g(rng);
+            v = cd(re, g(rng));
+        } else {
+            for (std::size_t j = 0; j < s.colour.size(); ++j) v += white[i + j] * s.colour[j];
+        }
         if (s.amplitude > 0 && t > -8 && t < double(n) + 8)
             v += s.amplitude * w(t) * std::polar(1.0, s.phase + 2 * pi * s.freq * t);
         out[i] = {quantise(v.real()), quantise(v.imag())};
@@ -114,6 +130,41 @@ inline double waveform_energy(const waveform& w, std::size_t n) {
     double e = 0;
     for (std::size_t i = 0; i < n; ++i) e += std::norm(w(double(i)));
     return e;
+}
+
+/// Gaussian low-pass taps of unit energy, about `width` samples wide.
+inline std::vector<double> lowpass(double width) {
+    std::vector<double> h;
+    const int half = int(std::ceil(4 * width));
+    double e = 0;
+    for (int i = -half; i <= half; ++i) {
+        const double z = i / width;
+        h.push_back(std::exp(-2.2 * z * z)), e += h.back() * h.back();
+    }
+    for (double& v : h) v /= std::sqrt(e);
+    return h;
+}
+
+/// Noise power in a matched-filter cell over the input noise power, for white noise
+/// through `taps`: the sum over lags of the taps' autocorrelation times the
+/// reference's, over the reference's energy. 1 for white noise.
+inline double cell_gain(const std::vector<double>& taps, const waveform& w, std::size_t n) {
+    if (taps.empty()) return 1;
+    std::vector<cd> r(n);
+    double energy = 0;
+    for (std::size_t i = 0; i < n; ++i) r[i] = w(double(i)), energy += std::norm(r[i]);
+    const long m = long(taps.size());
+    double sum = 0;
+    for (long l = -(m - 1); l < m; ++l) {
+        double ac = 0;
+        for (long i = 0; i < m; ++i)
+            if (i + l >= 0 && i + l < m) ac += taps[std::size_t(i)] * taps[std::size_t(i + l)];
+        cd rr = 0;
+        for (long i = std::max(0L, -l); i < long(n) && i + l < long(n); ++i)
+            rr += r[std::size_t(i)] * std::conj(r[std::size_t(i + l)]);
+        sum += ac * rr.real();
+    }
+    return sum / energy;
 }
 
 /// Amplitude that puts the matched-filter output `snr_db` above the noise.

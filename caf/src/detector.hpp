@@ -54,6 +54,8 @@ struct side_state {
     struct { double tau; float peak; } top[top_count];
     std::size_t tops = 0;
     bool found = false, hinted = false;
+    bool capped = false;  // max_search_candidates reached
+    float strongest_tried = 0;  // largest coarse value refined
     peak best, hint;
     std::size_t rows = 0, candidates = 0;
 
@@ -61,7 +63,8 @@ struct side_state {
         levels.clear();
         next_level = mark_total = tops = rows = candidates = 0;
         seen_lo = std::numeric_limits<std::ptrdiff_t>::max(), seen_hi = 0;
-        found = hinted = false;
+        found = hinted = capped = false;
+        strongest_tried = 0;
     }
     mark& remember(double tau, double freq, double power = std::numeric_limits<double>::infinity()) {
         mark& m = marks[mark_total++ % mark_count];
@@ -119,6 +122,17 @@ public:
         std::size_t examined = 0;
         for (const row_stat& r : todo) {
             if (examined >= max_candidates || stop_.stop()) break;
+            if (s_.candidates >= max_search_candidates) {
+                // Past the limit a candidate is refined only if it could beat the best
+                // peak so far or is coarser-stronger than any refined yet.
+                double bar = found ? best.power : std::numeric_limits<double>::infinity();
+                if (s_.found) bar = std::min(bar, s_.best.power);
+                if (s_.hinted) bar = std::min(bar, s_.hint.power);
+                if (!(double(r.peak) >= t_.keep_coarse * bar) && !(r.peak > s_.strongest_tried)) {
+                    s_.capped = true;
+                    continue;
+                }
+            }
             if (found && double(r.peak) < t_.keep_coarse * best.power) continue;
             peak q;
             if (!examine(r, noise, q, examined)) continue;
@@ -266,6 +280,7 @@ private:
         if (!recheck_row(r, noise, freq)) return false;
         ++examined;
         ++s_.candidates;
+        s_.strongest_tried = std::max(s_.strongest_tried, r.peak);
         mark& start = s_.remember(r.tau, freq);
         const verdict v = refine(r, freq, noise, q);
         if (v == verdict::reject) return false;
@@ -509,17 +524,25 @@ private:
         q.value = s.referred(tau, freq);
         q.from_total = noise <= 0;
         q.delay = std::clamp<std::ptrdiff_t>(std::ptrdiff_t(std::lround(tau)), 0, last_delay_);
-        // White-noise estimate: the power left in the samples without the signal. Used
-        // alone when there are almost no other cells, and otherwise as the limit on
-        // how much may be attributed to the signal's own sidelobes.
+        // Noise from the rows, less the signal's own sidelobes in them. The subtraction
+        // may not go below what the samples hold once the signal is taken out, as a
+        // correlation cell sees it (band_noise); with no rows that is the estimate.
+        // Far above the threshold the rows keep some sidelobes the subtraction misses,
+        // and the SNR reads low.
         q.energy = sample_energy(q.delay);
-        const double residual = std::max(q.energy - power, 1e-6 * power) / double(pl_.n);
-        // The residual is the noise of a correlation cell only if the noise is white:
-        // noise confined to the reference's band reads that much lower here (after a
-        // receive filter, by about the samples per symbol), so it is never more than
-        // a floor. Far above the threshold the rows hold some of the signal's own
-        // sidelobes that the subtraction misses, and the SNR then reads low.
-        q.noise = noise > 0 ? std::max(noise - power * self_noise(q), std::min(noise, residual)) : residual;
+        if (noise > 0) {
+            const double less = noise - power * self_noise(q);
+            if (power < threshold_ * less) return verdict::reject;  // a floor only raises it
+            const double band = band_noise(q);
+            q.noise = std::max(less, std::min(noise, band));
+            // Rows of the coarse grid read low in noise confined to the reference's band
+            // (to 0.7 of it at 12 samples per symbol): block sums lose the correlation
+            // across block edges. Within 6 dB of the threshold, where the fitted signal
+            // hardly leaks into it, the band estimate overrules them when clearly higher.
+            if (band > 1.3 * noise && power < 4 * threshold_ * noise) q.noise = std::max(q.noise, band);
+        } else {
+            q.noise = band_noise(q);
+        }
         q.noise = std::max(q.noise, 1e-12 * power);
         q.snr = power / q.noise;
         if (q.snr < threshold_) return verdict::reject;
@@ -620,6 +643,76 @@ private:
     }
 
 public:
+    /// Noise power in a correlation cell at the peak, from the samples under the
+    /// reference with the fitted signal taken out: the sum over lags of their
+    /// autocorrelation times the reference's, tuned to the peak's frequency. Unlike
+    /// the power left over (lag 0 alone), it is right for noise of any spectrum, e.g.
+    /// noise confined to the signal's band by a receive filter. The fit is the
+    /// reference at the nearest whole delay and its slope there (for the fraction of
+    /// a sample); what it misses of the signal stays in, so the estimate errs high,
+    /// not low. Lags up to 3 resolution cells; the cost is that many correlations.
+    double band_noise(const peak& q) {
+        const std::size_t n = pl_.n, lags = pl_.autocorr.size();
+        cf32* const v = w_.shifted.data();
+        const ring_view<T> used = x_.subview(std::size_t(q.delay), n);
+        std::size_t at = 0;
+        for (const auto& part : {used.first(), used.second()})
+            for (const auto& s : part) {
+                if constexpr (std::is_same_v<T, cs16>) v[at++] = cf32(s.re, s.im);
+                else v[at++] = s;
+            }
+        // Least squares on u = ref * tone and d = slope * tone, then v -= a u + b d.
+        const cd turn = std::polar(1.0, 2 * pi * q.freq);
+        const auto each = [&](auto&& f) {
+            cd tone = 1;
+            for (std::size_t t = 0; t < n; ++t) {
+                f(t, cd(pl_.ref[t]) * tone, cd(pl_.slope[t]) * tone);
+                tone *= turn;
+                if ((t & 1023) == 1023) tone /= std::abs(tone);
+            }
+        };
+        cd xu = 0, xd = 0, du = 0;
+        double uu = 0, dd = 0;
+        each([&](std::size_t t, cd u, cd d) {
+            const cd x(v[t]);
+            xu += x * std::conj(u), xd += x * std::conj(d), du += d * std::conj(u);
+            uu += std::norm(u), dd += std::norm(d);
+        });
+        // a uu + b du = xu, a conj(du) + b dd = xd.
+        const double det = uu * dd - std::norm(du);
+        cd a = xu / uu, b = 0;
+        if (det > 1e-9 * uu * dd) a = (xu * dd - du * xd) / det, b = (uu * xd - std::conj(du) * xu) / det;
+        double lag0 = 0;
+        each([&](std::size_t t, cd u, cd d) {
+            v[t] = cf32(cd(v[t]) - a * u - b * d);
+            lag0 += std::norm(cd(v[t]));
+        });
+        double sum = lag0 / double(n);
+        for (std::size_t l = 1; l < lags; ++l) {
+            // Sum of v[t + l] conj(v[t]), four partial sums so the loop can vectorise.
+            double re[4] = {}, im[4] = {};
+            const std::size_t m = n - l;
+            std::size_t t = 0;
+            for (; t + 4 <= m; t += 4)
+                for (int j = 0; j < 4; ++j) {
+                    const cf32 x = v[t + j + l], y = v[t + j];
+                    re[j] += double(x.real()) * y.real() + double(x.imag()) * y.imag();
+                    im[j] += double(x.imag()) * y.real() - double(x.real()) * y.imag();
+                }
+            for (; t < m; ++t) {
+                const cf32 x = v[t + l], y = v[t];
+                re[0] += double(x.real()) * y.real() + double(x.imag()) * y.imag();
+                im[0] += double(x.imag()) * y.real() - double(x.real()) * y.imag();
+            }
+            const cd rho = pl_.autocorr[l] * std::polar(1.0, 2 * pi * q.freq * double(l));
+            const cd noise_lag = cd((re[0] + re[1]) + (re[2] + re[3]), (im[0] + im[1]) + (im[2] + im[3])) / double(m);
+            sum += 2 * (noise_lag * std::conj(rho)).real();
+        }
+        // Truncating the lags can leave the sum a little below lag 0 alone, or below
+        // zero for noise outside the reference's band; the power left over bounds it.
+        return std::max(sum, std::max(q.energy - q.power, 1e-6 * q.power) / double(n));
+    }
+
     double sample_energy(std::ptrdiff_t delay) const {
         const ring_view<T> used = x_.subview(std::size_t(delay), pl_.n);
         double sum = 0;

@@ -5,6 +5,12 @@ if(DSP_BUILD_TESTS)
   dsp_tests(turbo tests/test_turbo.cpp crc recursion clean backends fixed_point layouts wrap error_rate inversion
             verdicts convergence arguments control allocation concurrency)
   dsp_stress(turbo tests/stress_turbo.cpp 12)
+  # The 16-bit pass against unbounded integers, bit for bit.
+  add_executable(dsp_turbo_exact tests/test_exact.cpp)
+  target_link_libraries(dsp_turbo_exact PRIVATE dsp::turbo)
+  target_include_directories(dsp_turbo_exact PRIVATE src)
+  dsp_options(dsp_turbo_exact)
+  add_test(NAME turbo.exact COMMAND dsp_turbo_exact)
 endif()
 if(DSP_BUILD_BENCH)
   dsp_bench(turbo bench/bench_turbo.cpp)

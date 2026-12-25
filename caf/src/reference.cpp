@@ -80,17 +80,39 @@ const char* reference::data::build(ring_view<T> waveform, std::size_t length, do
     // Time-frequency moments from r and its band-limited derivative r'. The ends of
     // the reference are left out of them: a hard edge is not differentiable, and its
     // effect is linear in the lag, not quadratic. `edge` describes that part.
-    const auto signed_freq = [m](std::size_t k) {
-        return (k < m / 2 ? double(k) : double(k) - double(m)) / double(m);
-    };
+    // Frequencies run over one cycle starting at the cut, normally -0.5 cycles per
+    // sample. A reference whose band reaches that edge (one tuned near 0.5, say) would
+    // be split between both ends of the band, so the cut moves to the emptiest part of
+    // the spectrum when that is a gap and the edge is not.
     power_.resize(m);
-    std::vector<cd> deriv(m);
-    for (std::size_t k = 0; k < m; ++k) {
-        power_[k] = std::norm(spectrum_[k]);
-        power_sum_ += power_[k];
-        deriv[k] = spectrum_[k] * cd(0, signed_freq(k) / double(m));  // cycles per sample
+    for (std::size_t k = 0; k < m; ++k) power_[k] = std::norm(spectrum_[k]), power_sum_ += power_[k];
+    {
+        const std::size_t width = std::max<std::size_t>(1, m / 64), stride = std::max<std::size_t>(1, m / 1024);
+        const auto around = [&](std::size_t k) {  // power within width / 2 of bin k
+            double sum = 0;
+            for (std::size_t j = 0; j < width; ++j) sum += power_[(k + m - width / 2 + j) & (m - 1)];
+            return sum;
+        };
+        std::size_t best = m / 2;
+        double lowest = around(best);
+        const double at_edge = lowest;
+        for (std::size_t k = 0; k < m; k += stride)
+            if (const double p = around(k); p < lowest) lowest = p, best = k;
+        // A gap: under 2 % of the average there, and the edge clearly above it.
+        const double average = power_sum_ * double(width) / double(m);
+        cut_ = lowest < 0.02 * average && at_edge > 4 * lowest + 1e-9 * power_sum_ ? best : m / 2;
     }
+    const double first = double(cut_) / double(m) - 1;  // lowest frequency, cycles per sample
+    const auto signed_freq = [m, first](std::size_t k) {
+        const double f = double(k) / double(m) - first;
+        return f - std::floor(f) + first;
+    };
+    std::vector<cd> deriv(m);
+    for (std::size_t k = 0; k < m; ++k)
+        deriv[k] = spectrum_[k] * cd(0, signed_freq(k) / double(m));  // cycles per sample
     fft.run(deriv.data(), true);
+    slope.resize(n);
+    for (std::size_t i = 0; i < n; ++i) slope[i] = cf32(deriv[i] * (2 * pi));
     const std::size_t trim = std::max<std::size_t>(4, n / 32);
     double e = 0, f1 = 0, f2 = 0, t1 = 0, t2 = 0, tf = 0;
     for (std::size_t i = trim; i < n - trim; ++i) {
@@ -117,6 +139,14 @@ const char* reference::data::build(ring_view<T> waveform, std::size_t length, do
     }
     time_res = 0.5 * (lo + hi) / 0.443;
 
+    // The zero padding to m >= 2 n makes this the linear autocorrelation.
+    const std::size_t lags = std::min<std::size_t>({64, std::max<std::size_t>(1, n / 4),
+                                                    std::size_t(std::ceil(3 * time_res)) + 1});
+    for (std::size_t k = 0; k < m; ++k) deriv[k] = power_[k];
+    fft.run(deriv.data(), true);
+    autocorr.resize(lags);
+    for (std::size_t l = 0; l < lags; ++l) autocorr[l] = deriv[l] / power_sum_;
+
     ridge_step = std::max<std::ptrdiff_t>(2, std::ptrdiff_t(std::ceil(2 * time_res)));
     for (int k = 0; k < 4; ++k) ridge_expected[k] = autocorr2(double((k + 1) * ridge_step));
 
@@ -140,9 +170,9 @@ template const char* reference::data::build(ring_view<cf32>, std::size_t, double
 double reference::data::autocorr2(double lag) const {
     const std::size_t m = power_.size();
     const cd step = std::polar(1.0, 2 * pi * lag / double(m));
-    cd w = std::polar(1.0, -pi * lag), sum = 0;
-    for (std::size_t i = 0; i < m; ++i) {  // from the most negative frequency up
-        sum += power_[(i + m / 2) & (m - 1)] * w;
+    cd w = std::polar(1.0, 2 * pi * (double(cut_) / double(m) - 1) * lag), sum = 0;
+    for (std::size_t i = 0; i < m; ++i) {  // from the lowest frequency up
+        sum += power_[(i + cut_) & (m - 1)] * w;
         w = cd(w.real() * step.real() - w.imag() * step.imag(),
                w.real() * step.imag() + w.imag() * step.real());
     }
@@ -164,7 +194,7 @@ void reference::data::delayed(double frac, cd* x, cf32* out) const {
 }
 
 std::size_t reference::data::bytes() const {
-    return bytes_of(ref) + bytes_of(spectrum_) + bytes_of(power_) + fft.size() / 2 * sizeof(cd);
+    return bytes_of(ref) + bytes_of(slope) + bytes_of(spectrum_) + bytes_of(power_) + bytes_of(autocorr) + fft.size() / 2 * sizeof(cd);
 }
 
 namespace {

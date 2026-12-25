@@ -120,8 +120,14 @@ struct search_request {
     double time_span = 0;  ///< full width
 
     /// Detection threshold: refined peak power over mean noise power per cell.
-    /// Over M independent cells, noise alone crosses it with probability of about
-    /// M * exp(-10^(min_snr_db / 10)).
+    /// Over M independent cells noise alone would cross it with probability of about
+    /// M * exp(-10^(min_snr_db / 10)); refinement maximises over a continuous surface
+    /// rather than sampling cells, and in white noise the measured rate, with M the
+    /// resolution cells searched, is 14 times that at 10 to 11 dB, 18 times at 12 dB
+    /// and about 40 times at 13 dB.
+    /// Noise is the median level over the delays visited, so the capture should be
+    /// about equally noisy across the window: if more than half of it is near silent
+    /// (a gated or zero-filled capture), ordinary noise elsewhere reads as signal.
     double min_snr_db = 13;
     peak_policy policy = peak_policy::first_detection;
 
@@ -160,6 +166,10 @@ enum : unsigned {
     /// ridge, noise makes local maxima, and the error can be several times the
     /// reported sigmas. Across the ridge they hold.
     flag_ridge = 8,
+    /// So many candidates (a strong sweep across a wide frequency window, say) that
+    /// after 64 a side only those that could be stronger than the best so far were
+    /// refined: weaker peaks were not examined.
+    flag_capped = 16,
 };
 
 struct search_result {

@@ -23,6 +23,7 @@ struct reference::data {
     double fs = 0;      // Hz
     double energy = 0;  // sum |r|^2, original units
     std::vector<cf32> ref;
+    std::vector<cf32> slope;  // band-limited derivative of ref, per sample
 
     double time_res = 0;   // samples, about 1 / bandwidth
     double bw_rms = 0;     // cycles per sample, about the mean frequency, ends left out
@@ -31,6 +32,9 @@ struct reference::data {
     double coupling = 0;   // time-frequency correlation coefficient, -1..1
     double edge = 0;       // share of the energy in an average end sample
 
+    /// Autocorrelation over the energy at lags 0..size()-1, enough of the main lobe
+    /// (3 resolution cells) to weigh coloured noise as a correlation cell sees it.
+    std::vector<std::complex<double>> autocorr;
     std::ptrdiff_t ridge_step = 0;  // lags at which persistence along time is tested
     double ridge_expected[4] = {};  // and the reference's own |autocorrelation|^2 there
     /// Occupies so much of the band that interpolating between integer lags loses
@@ -54,6 +58,7 @@ private:
     std::vector<std::complex<double>> spectrum_;  // zero padded
     std::vector<double> power_;                   // |spectrum|^2
     double power_sum_ = 0;
+    std::size_t cut_ = 0;  // FFT bin where the frequencies start: the band's lowest
 };
 
 }  // namespace dsp::caf

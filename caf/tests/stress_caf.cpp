@@ -40,6 +40,7 @@ struct trial {
     scene s;
     bool present = false, strong = false;
     double snr = 0;
+    double band_width = 0;  // samples; 0 = white noise
     double slope = 0;  // a sweep's ridge: frequency change per sample of delay
     double resolution = 1;  // samples, about 1 / bandwidth
     std::vector<cs16> x;
@@ -50,7 +51,7 @@ struct trial {
 trial draw(unsigned seed) {
     std::mt19937 rng(seed);
     trial t;
-    char buf[200];
+    char buf[300];
     const int kind = int(rng() % 3);
     if (kind == 0) {
         t.n = pick(rng, {256, 300, 512, 777, 1024, 2048, 3000, 4096, 8192});
@@ -83,7 +84,18 @@ trial draw(unsigned seed) {
     // Strong enough that every method must find it: 8 dB over the default threshold.
     const double snr = t.present ? uniform(rng, 21, 40) : 0;
     t.strong = t.present;
-    t.s.amplitude = t.present ? amplitude_for(t.w, t.n, snr, t.s.noise_rms) : 0;
+    // A third of the trials have noise confined to a band, as after a receive filter,
+    // 1 / 1 to 1 / 12 cycles per sample wide. Chosen from the seed, not the stream, so
+    // the other trials are as they were. The SNR is against the noise in a matched-
+    // filter cell, which such noise raises or lowers with the reference's spectrum.
+    const std::uint32_t mix = seed * 2654435761u;
+    double cell_noise = t.s.noise_rms;
+    if ((mix >> 11) % 3 == 0) {
+        t.band_width = 1 + double((mix >> 17) % 1100) / 100;
+        t.s.colour = lowpass(t.band_width);
+        cell_noise *= std::sqrt(cell_gain(t.s.colour, t.w, t.n));
+    }
+    t.s.amplitude = t.present ? amplitude_for(t.w, t.n, snr, cell_noise) : 0;
     // Keep the peak away from the window edges, where `widen` is a valid answer.
     t.s.tau = t.tc + uniform(rng, -0.4, 0.4) * t.tspan;
     t.s.freq = t.fc + uniform(rng, -0.4, 0.4) * t.fspan;
@@ -93,8 +105,9 @@ trial draw(unsigned seed) {
     t.start = std::size_t(rng() % t.capacity);
     t.as_float = rng() % 2;
     t.snr = snr;
-    std::snprintf(buf, sizeof buf, " tc=%.1f tspan=%.1f fc=%.5f fspan=%.2f cells; truth %.3f %.6f snr=%.1f %s%s",
-                  t.tc, t.tspan, t.fc, t.fspan / cell, t.s.tau, t.s.freq, snr, t.present ? "present" : "absent", t.as_float ? " float" : " int16");
+    std::snprintf(buf, sizeof buf, " tc=%.1f tspan=%.1f fc=%.5f fspan=%.2f cells; truth %.3f %.6f snr=%.1f %s%s%s",
+                  t.tc, t.tspan, t.fc, t.fspan / cell, t.s.tau, t.s.freq, snr, t.present ? "present" : "absent", t.as_float ? " float" : " int16",
+                  t.band_width > 0 ? (" noise band 1/" + std::to_string(t.band_width).substr(0, 5)).c_str() : "");
     t.what += buf;
     return t;
 }
@@ -105,7 +118,7 @@ bool identical(const search_result& a, const search_result& b) {
 }
 
 std::size_t near_threshold = 0, scattered = 0;
-double scatter_t = 0, scatter_f = 0, snr_sum = 0, snr_sq = 0, snr_worst = 0;
+double scatter_t = 0, scatter_f = 0, snr_sum = 0, snr_sq = 0, snr_worst = 0, snr_high = -1e9;
 int failures = 0;
 #define EXPECT(cond, ...)                                              \
     do {                                                               \
@@ -221,7 +234,7 @@ void run(unsigned seed, const trial& t, const std::vector<T>& flat, int& bad) {
                     const double zt = (r.delay - t.s.tau) / r.delay_sigma, zf = (r.freq_hz - t.s.freq) / r.freq_sigma_hz;
                     scatter_t += zt * zt, scatter_f += zf * zf, ++scattered;
                     const double e = r.snr_db - t.snr;  // the true SNR, as the generator set it
-                    snr_sum += e, snr_sq += e * e, snr_worst = std::max(snr_worst, std::abs(e));
+                    snr_sum += e, snr_sq += e * e, snr_worst = std::max(snr_worst, std::abs(e)), snr_high = std::max(snr_high, e);
                 }
                 continue;
             }
@@ -246,9 +259,9 @@ void run(unsigned seed, const trial& t, const std::vector<T>& flat, int& bad) {
         const bool exact_engine = b.stats.used == method::reference;
         const double snr_tol = t.snr < 26 && !exact_engine ? 4 : 1e9;
         EXPECT(near(t, a, b.delay, b.freq_hz, 2) && std::abs(a.snr_db - b.snr_db) < snr_tol,
-               "%s vs %s: delay %.2f sigma, freq %.2f sigma, snr %.2f dB", who[0].c_str(), who[i].c_str(),
-               (a.delay - b.delay) / a.delay_sigma, (a.freq_hz - b.freq_hz) / a.freq_sigma_hz,
-               a.snr_db - b.snr_db);
+               "%s vs %s: delay %.2f sigma, freq %.2f sigma, snr %.2f dB (%.2f, %.2f at %.2f, %.2f)", who[0].c_str(),
+               who[i].c_str(), (a.delay - b.delay) / a.delay_sigma, (a.freq_hz - b.freq_hz) / a.freq_sigma_hz,
+               a.snr_db - b.snr_db, a.snr_db, b.snr_db, a.delay, b.delay);
     }
 }
 
@@ -306,8 +319,8 @@ int main(int argc, char** argv) {
                 bad_seeds ? "FAIL" : "ok", bad_seeds, count, near_threshold);
     // Errors from the truth over the reported sigma, RMS: about 1 if the sigmas are right.
     if (scattered)
-        std::printf("scatter over %zu detections: delay %.3f, frequency %.3f sigmas rms; snr error %.3f mean %.3f rms %.2f worst dB\n",
+        std::printf("scatter over %zu detections: delay %.3f, frequency %.3f sigmas rms; snr error %.3f mean %.3f rms %.2f worst %.2f highest dB\n",
                     scattered, std::sqrt(scatter_t / double(scattered)), std::sqrt(scatter_f / double(scattered)),
-                    snr_sum / double(scattered), std::sqrt(snr_sq / double(scattered)), snr_worst);
+                    snr_sum / double(scattered), std::sqrt(snr_sq / double(scattered)), snr_worst, snr_high);
     return bad_seeds ? 1 : 0;
 }

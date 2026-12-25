@@ -217,6 +217,7 @@ search_result run(const plan::data& t, grid g, ring_view<T> x, const search_requ
         if (s.stopped()) res.code = s.code(), res.message = "stopped early";
     res.stats.hypotheses = a.rows + b.rows;
     res.stats.candidates = a.candidates + b.candidates;
+    if (a.capped || b.capped) res.flags |= flag_capped;
     detector<T> det(t, x, p, ws->side[0], near, stops[0]);
     res.noise_power = std::max(0.0, det.noise_level());
     const auto stronger = [](bool ha, const peak& pa, bool hb, const peak& pb) {
